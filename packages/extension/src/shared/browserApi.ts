@@ -57,6 +57,7 @@ export type PanelToContentMessage =
 
 export type PanelToBgMessage =
   | { type: 'PSNLX_OPEN_LIBRARY' }
+  | { type: 'PSNLX_OPEN_STORE' }
   | { type: 'PSNLX_OPEN_ORDERS' }
   | { type: 'PSNLX_OPEN_DASHBOARD' }
   | { type: 'PSNLX_REGISTER_PSNP_SCRIPT' };

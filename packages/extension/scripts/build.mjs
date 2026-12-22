@@ -83,8 +83,10 @@ async function buildTarget(target) {
   if (doPackage) {
     const relDir = path.join(repoRoot, 'release');
     fs.mkdirSync(relDir, { recursive: true });
+    const manifestJson = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
+    const ver = manifestJson.version || '9.0.0';
     const ext = target === 'firefox' ? 'xpi' : 'zip';
-    const archive = path.join(relDir, `psnlx-${target}-v9.0.0.${ext}`);
+    const archive = path.join(relDir, `psnlx-${target}-v${ver}.${ext}`);
     fs.rmSync(archive, { force: true });
     execFileSync('zip', ['-r', '-q', archive, '.'], { cwd: outDir });
     console.log(`Packaged -> ${path.relative(repoRoot, archive)}`);

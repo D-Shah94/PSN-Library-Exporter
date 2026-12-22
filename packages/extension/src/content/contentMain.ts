@@ -6,10 +6,16 @@ import {
   type PanelToContentMessage,
   type StoredScanSummary,
 } from '../shared/browserApi.js';
-import { buildSafeLayoutDiagnostic, TX_SELECTORS } from '../shared/selectors.js';
+import {
+  buildSafeLayoutDiagnostic,
+  ORDER_DETAILS_SELECTORS,
+  ORDER_HISTORY_SELECTORS,
+  TX_SELECTORS,
+} from '../shared/selectors.js';
 import { createOverlayHud } from './overlayUi.js';
 import { LibraryScraper, readOwnIdentity, rememberIdentity } from './libraryScraper.js';
 import { TransactionScraper } from './txScraper.js';
+import { captureSingleOrderDetails, OrderHistoryScraper } from './orderHistoryScraper.js';
 import { syncPsnpPageTrophies } from './psnpScraper.js';
 
 const inFrame = (() => {
@@ -24,6 +30,10 @@ function openDashboard() {
   void extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_DASHBOARD' });
 }
 
+function openStore() {
+  void extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_STORE' });
+}
+
 if (location.hostname === 'library.playstation.com' && !inFrame) {
   let scraper: LibraryScraper;
 
@@ -31,6 +41,7 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
     title: 'PSNLX Library',
     subtitle: 'Local-first · Zero passwords',
     startCollapsedOnMobile: true,
+    onHeaderDashboard: openDashboard,
     buttons: [
       {
         id: 'quick',
@@ -94,8 +105,8 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
       const tx = scans[`tx|${id.region}|${id.account}|`];
       hud.setSub(
         tx
-          ? `Orders: ${tx.rows} captured${tx.complete ? ' ✓' : ' (partial)'}`
-          : 'Orders: open Profile → Order History to capture prices',
+          ? `Transactions: ${tx.rows} captured${tx.complete ? ' ✓' : ' (partial)'}`
+          : 'Prices: open Profile Menu → Transaction History (not Order History).',
       );
     }
   };
@@ -139,35 +150,39 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
     }
     return false;
   });
+} else if (location.hostname === 'store.playstation.com' && !inFrame) {
+  // Share PSN Online ID & region from PlayStation Store so the Transaction History iframe always sees it!
+  // Intentionally ignores PSNLX_START_TX so the embedded checkout.playstation.com iframe receives it.
+  const shareStoreIdentity = () => {
+    const id = readOwnIdentity();
+    if (id.account) void rememberIdentity(id);
+  };
+  shareStoreIdentity();
+  setInterval(shareStoreIdentity, 2500);
 } else if (location.hostname === 'checkout.playstation.com') {
   if (!inFrame) {
-    // Share top-level identity cleanly into extension storage
     setInterval(() => {
       const id = readOwnIdentity();
       if (id.account) void rememberIdentity(id);
     }, 2500);
   }
 
-  const boot = setInterval(() => {
-    if (
-      !document.querySelector(TX_SELECTORS.screenCards) &&
-      !document.querySelector(TX_SELECTORS.card)
-    ) {
-      return;
-    }
-    clearInterval(boot);
+  let mountedMode: '' | 'tx' | 'order-history' | 'order-details' = '';
 
+  const mountTxDrawer = () => {
+    mountedMode = 'tx';
     let txScraper: TransactionScraper;
     const hud = createOverlayHud({
-      title: 'PSNLX Orders',
+      title: 'PSNLX Transactions',
       subtitle: 'PII-redacted · Local-only',
       startCollapsedOnMobile: false,
+      onHeaderDashboard: openDashboard,
       buttons: [
         {
           id: 'quick',
           label: '⚡ Quick Sync',
           variant: 'primary',
-          title: 'Capture new orders until catching up to previous scan',
+          title: 'Capture new transactions until catching up to previous scan',
           onClick: () => void txScraper.run({ quick: true, expandPaid: true }),
         },
         {
@@ -213,6 +228,17 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
       onIdentity: (label) => hud.setIdentity(label),
     });
 
+    const checkDateFilter = () => {
+      const narrow = txScraper.detectNarrowDateFilter();
+      hud.setSub(
+        narrow
+          ? `⚠️ Filter is set to "${narrow}" — tap it above to pick a wider date range for full history.`
+          : '',
+      );
+    };
+    checkDateFilter();
+    setInterval(checkDateFilter, 2500);
+
     window.addEventListener('beforeunload', (e) => {
       if (txScraper.running) {
         e.preventDefault();
@@ -223,7 +249,7 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
     extApi.runtime.onMessage.addListener((msg: PanelToContentMessage, _sender, sendResponse) => {
       if (!msg || typeof msg !== 'object') return false;
       if (msg.type === 'PSNLX_PING') {
-        sendResponse({ page: 'orders', running: txScraper.running });
+        sendResponse({ page: 'transactions', running: txScraper.running });
         return false;
       }
       if (msg.type === 'PSNLX_DIAGNOSTIC') {
@@ -250,13 +276,154 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
       }
       return false;
     });
-  }, 1000);
+  };
+
+  const mountOrderHistory = () => {
+    mountedMode = 'order-history';
+    let orderScraper: OrderHistoryScraper;
+    const hud = createOverlayHud({
+      title: 'PSNLX · Order History',
+      subtitle: 'Tip: Transaction History includes prices',
+      startCollapsedOnMobile: false,
+      onHeaderDashboard: openDashboard,
+      buttons: [
+        {
+          id: 'open-store',
+          label: '🛍 Open Store (Transaction History)',
+          variant: 'primary',
+          title: 'Open PlayStation Store where Profile Menu → Transaction History shows full prices & wallet top-ups',
+          onClick: openStore,
+        },
+        {
+          id: 'scan-orders',
+          label: '▶ Scan Order List (No Prices)',
+          variant: 'secondary',
+          title: 'Capture dates, order IDs, and titles from this page',
+          onClick: () => void orderScraper.run({ quick: false }),
+        },
+        {
+          id: 'stop',
+          label: '⏹',
+          variant: 'danger',
+          onClick: () => {
+            orderScraper.stopRequested = true;
+            orderScraper.paused = false;
+          },
+        },
+        {
+          id: 'dash',
+          label: '📊 Dashboard',
+          variant: 'secondary',
+          onClick: openDashboard,
+        },
+      ],
+    });
+
+    orderScraper = new OrderHistoryScraper({
+      onStatus: (msg, prog) => {
+        hud.setStatus(msg);
+        hud.setProgress(prog);
+      },
+      onIdentity: (label) => hud.setIdentity(label),
+    });
+
+    hud.setIdentity('Order History (Prices hidden by Sony)');
+    hud.setStatus(
+      'Sony hides prices & wallet top-ups on Order History. For full spending data, open Profile Menu → Transaction History on PlayStation Store.',
+    );
+    hud.setSub('Or tap "Scan Order List" to capture order numbers & dates anyway.');
+
+    extApi.runtime.onMessage.addListener((msg: PanelToContentMessage, _sender, sendResponse) => {
+      if (!msg || typeof msg !== 'object') return false;
+      if (msg.type === 'PSNLX_PING') {
+        sendResponse({ page: 'order-history', running: orderScraper.running });
+        return false;
+      }
+      if (msg.type === 'PSNLX_DIAGNOSTIC') {
+        sendResponse({ diagnostic: buildSafeLayoutDiagnostic() });
+        return false;
+      }
+      if (msg.type === 'PSNLX_START_TX') {
+        hud.setCollapsed(false);
+        void orderScraper.run({ quick: msg.quick });
+        sendResponse({ started: true });
+        return false;
+      }
+      if (msg.type === 'PSNLX_STOP') {
+        orderScraper.stopRequested = true;
+        sendResponse({ stopped: true });
+        return false;
+      }
+      return false;
+    });
+  };
+
+  const mountOrderDetails = () => {
+    mountedMode = 'order-details';
+    const hud = createOverlayHud({
+      title: 'PSNLX · Order Details',
+      subtitle: 'Single-order price capture',
+      startCollapsedOnMobile: true,
+      onHeaderDashboard: openDashboard,
+      buttons: [
+        {
+          id: 'save-order',
+          label: '⬇ Save This Order',
+          variant: 'primary',
+          onClick: async () => {
+            const res = await captureSingleOrderDetails();
+            hud.setStatus(res.summary);
+            if (res.saved) hud.setProgress(1);
+          },
+        },
+        {
+          id: 'dash',
+          label: '📊 Dashboard',
+          variant: 'secondary',
+          onClick: openDashboard,
+        },
+      ],
+    });
+    hud.setIdentity('Order Details');
+    hud.setStatus('Tap "Save This Order" to capture this receipt, or use Transaction History for bulk capture.');
+
+    extApi.runtime.onMessage.addListener((msg: PanelToContentMessage, _sender, sendResponse) => {
+      if (msg?.type === 'PSNLX_DIAGNOSTIC') {
+        sendResponse({ diagnostic: buildSafeLayoutDiagnostic() });
+      }
+      return false;
+    });
+  };
+
+  const boot = setInterval(() => {
+    if (mountedMode) {
+      clearInterval(boot);
+      return;
+    }
+    if (
+      document.querySelector(TX_SELECTORS.screenCards) ||
+      document.querySelector(TX_SELECTORS.card)
+    ) {
+      clearInterval(boot);
+      mountTxDrawer();
+    } else if (
+      document.querySelector(ORDER_HISTORY_SELECTORS.screen) ||
+      document.querySelector(ORDER_HISTORY_SELECTORS.card)
+    ) {
+      clearInterval(boot);
+      mountOrderHistory();
+    } else if (document.querySelector(ORDER_DETAILS_SELECTORS.screen)) {
+      clearInterval(boot);
+      mountOrderDetails();
+    }
+  }, 800);
 } else if (location.hostname === 'psnprofiles.com' && !inFrame) {
   if (document.querySelector('#gamesTable')) {
     const hud = createOverlayHud({
       title: 'PSNLX Trophies',
       subtitle: 'Optional 1-click trophy sync',
       startCollapsedOnMobile: true,
+      onHeaderDashboard: openDashboard,
       buttons: [
         {
           id: 'sync',

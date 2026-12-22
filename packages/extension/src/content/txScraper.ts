@@ -97,6 +97,11 @@ export class TransactionScraper {
     return I18N_PATTERNS.siteError.test(pageTextExcludingHud());
   }
 
+  detectNarrowDateFilter(): string | null {
+    const match = I18N_PATTERNS.narrowDateFilter.exec(pageTextExcludingHud());
+    return match ? match[0] : null;
+  }
+
   private wrapEl(): Element {
     return document.querySelector(TX_SELECTORS.wrap) ?? document.scrollingElement ?? document.documentElement;
   }

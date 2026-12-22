@@ -31,10 +31,11 @@ describe('normalize & redact', () => {
     expect(parseAmount('(£9.99)')).toEqual(['GBP', -9.99]);
   });
 
-  it('parses day-first and month-first dates cleanly', () => {
+  it('parses day-first, month-first, ISO, and long-month Order History dates cleanly', () => {
     expect(parseDate('25/11/2026', true)).toBe('2026-11-25');
     expect(parseDate('11/25/2026', false)).toBe('2026-11-25');
     expect(parseDate('2026-04-12', true)).toBe('2026-04-12');
+    expect(parseDate('5 December 2026', true)).toBe('2026-12-05');
   });
 
   it('strips edition suffixes cleanly while keeping remake distinct', () => {

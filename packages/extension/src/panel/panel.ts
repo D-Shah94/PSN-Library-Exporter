@@ -78,17 +78,21 @@ document.getElementById('btn-lib-full')?.addEventListener('click', async () => {
   }
 });
 
+document.getElementById('btn-open-store')?.addEventListener('click', async () => {
+  await extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_STORE' });
+});
+
 document.getElementById('btn-tx-quick')?.addEventListener('click', async () => {
   const res = await sendToActiveTab({ type: 'PSNLX_START_TX', quick: true, expandPaid: true });
   if (!res.ok) {
-    setExtraMsg('Open your PlayStation Profile Menu → Order History first so the Orders drawer is visible.');
+    setExtraMsg('Open PlayStation Store → Profile icon → Transaction History first so the drawer is visible.');
   }
 });
 
 document.getElementById('btn-tx-full')?.addEventListener('click', async () => {
   const res = await sendToActiveTab({ type: 'PSNLX_START_TX', quick: false, expandPaid: true });
   if (!res.ok) {
-    setExtraMsg('Open your PlayStation Profile Menu → Order History first so the Orders drawer is visible.');
+    setExtraMsg('Open PlayStation Store → Profile icon → Transaction History first so the drawer is visible.');
   }
 });
 

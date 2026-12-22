@@ -64,7 +64,8 @@ English
 | `sidePanel` | permissions | Displays the guided 3-step export wizard alongside PlayStation pages in Chrome without covering the page content. |
 | `tabs` | permissions | Allows the guided wizard buttons to open or switch to the user's PlayStation Library tab or the built-in Dashboard tab, and send start/pause/stop commands to the active PlayStation tab. |
 | `https://library.playstation.com/*` | host_permissions | Reads game titles, platforms, and store links on the user's open PlayStation Purchased Library page when the user clicks Start. |
-| `https://checkout.playstation.com/*` | host_permissions | Reads order dates, item names, amounts, and PII-redacted order breakdowns on the user's open PlayStation Order History drawer when the user clicks Start. |
+| `https://store.playstation.com/*` | host_permissions | Reads only the user's public PSN Online ID and store region from their open PlayStation Store page so the embedded Transaction History drawer knows which account is being scanned. |
+| `https://checkout.playstation.com/*` | host_permissions | Reads dates, item names, amounts, and PII-redacted order breakdowns on the user's open PlayStation Transaction History drawer, Order History, and Order Details pages when the user clicks Start. |
 | `scripting` | optional_permissions | Requested only if the user explicitly clicks "Enable 1-Click PSNProfiles Trophy Sync" to register the trophy sync button on psnprofiles.com. |
 | `https://psnprofiles.com/*` | optional_host_permissions | Requested only if the user opts into 1-click trophy sync so PSNLX can read completion percentages and platinum status from their open public profile page. |
 
@@ -84,7 +85,7 @@ English
 | Location | No | No | N/A | No |
 | Web history | No | No | N/A | No |
 | User activity | No | No | N/A | No |
-| Website content | Stored locally only (user's open PlayStation library & order pages) | No | Local game library tracker & Excel export | No |
+| Website content | Stored locally only (user's open PlayStation library & transaction pages) | No | Local game library tracker & Excel export | No |
 
 ### Data Use Certification
 - [x] Data is NOT sold to third parties
@@ -107,11 +108,12 @@ English
 **Visibility**: Public
 **Regions**: All regions
 **Targets**:
-- Chrome Web Store (`release/psnlx-chrome-v9.0.0.zip`)
-- Firefox Add-ons / AMO for Desktop & Firefox Android (`release/psnlx-firefox-v9.0.0.xpi`)
+- Chrome Web Store (`release/psnlx-chrome-v9.1.0.zip`)
+- Firefox Add-ons / AMO for Desktop & Firefox Android (`release/psnlx-firefox-v9.1.0.xpi`)
 
 ## Version History
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
+| 9.1.0 | 2026-12-22 | Added Order History & Order Details support (with clear guidance to Transaction History for full prices), PlayStation Store identity sharing, "Last 3 Months" date filter alert, and improved Firefox Android mobile HUD (bottom-left draggable pill, swipe-down bottom sheet, header Dashboard shortcut). | Draft |
 | 9.0.0 | 2026-12-21 | Initial Manifest V3 release for Chrome/Edge, Firefox Desktop, and Firefox Android with built-in interactive dashboard, universal offline Excel export, incremental Quick Sync, and mobile bottom-sheet UI. | Draft |

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PSNLX — Unofficial PlayStation Library Exporter",
-  "version": "9.0.0",
-  "description": "Export your PlayStation game library and purchase history privately on Firefox Desktop & Android into an interactive dashboard and Excel workbook.",
+  "version": "9.1.0",
+  "description": "Export your PlayStation game library and transaction history privately on Firefox Desktop & Android into an interactive dashboard and Excel workbook.",
   "browser_specific_settings": {
     "gecko": {
       "id": "psnlx@d-shah94.github.io",
@@ -46,6 +46,7 @@
   ],
   "host_permissions": [
     "https://library.playstation.com/*",
+    "https://store.playstation.com/*",
     "https://checkout.playstation.com/*"
   ],
   "optional_permissions": [
@@ -58,6 +59,7 @@
     {
       "matches": [
         "https://library.playstation.com/*",
+        "https://store.playstation.com/*",
         "https://checkout.playstation.com/*"
       ],
       "js": ["content.js"],

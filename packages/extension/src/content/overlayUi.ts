@@ -1,8 +1,9 @@
 /**
- * Shadow-DOM isolated floating HUD:
- * - On desktop (>=640px): sleek compact card with pointer-event dragging (works on touch + mouse).
- * - On mobile (<640px, e.g. Firefox for Android): unobtrusive pill that expands into a thumb-friendly
- *   bottom sheet with 44px touch targets and safe-area padding.
+ * Shadow-DOM isolated floating HUD optimized for Firefox for Android & Desktop:
+ * - Mobile (<640px): bottom-left pill (clear of right-aligned prices & scrollbars) with
+ *   vertical touch-drag, expanding into a scrollable bottom sheet with swipe-down minimize,
+ *   44px touch targets, and safe-area padding.
+ * - Desktop (>=640px): sleek compact card with pointer-event dragging.
  */
 
 export interface HudButtonSpec {
@@ -28,6 +29,7 @@ export function createOverlayHud(options: {
   subtitle?: string;
   buttons: HudButtonSpec[];
   startCollapsedOnMobile?: boolean;
+  onHeaderDashboard?: () => void;
 }): OverlayHud {
   const host = document.createElement('div');
   host.setAttribute('data-psnlx', '1');
@@ -36,6 +38,8 @@ export function createOverlayHud(options: {
 
   const isMobile = () => window.innerWidth < 640;
   let collapsed = Boolean(options.startCollapsedOnMobile && isMobile());
+  let lastProgress: number | null = null;
+  let lastStatus = 'Ready.';
 
   const style = document.createElement('style');
   style.textContent = `
@@ -46,75 +50,99 @@ export function createOverlayHud(options: {
     * { box-sizing: border-box; }
     .pill {
       position: fixed;
-      right: 12px;
-      bottom: max(12px, env(safe-area-inset-bottom, 0px));
+      left: 12px;
+      bottom: max(16px, env(safe-area-inset-bottom, 0px));
       display: none;
       align-items: center;
-      gap: 8px;
-      background: #0b1e3a;
+      gap: 7px;
+      background: rgba(11, 30, 58, 0.95);
       color: #fff;
-      border: 1px solid #2e5389;
+      border: 1px solid #3560a0;
       border-radius: 999px;
-      padding: 10px 16px;
+      padding: 9px 14px;
       min-height: 44px;
+      max-width: calc(100vw - 24px);
       font-size: 13px;
       font-weight: 700;
       box-shadow: 0 6px 22px rgba(0,0,0,0.45);
       cursor: pointer;
-      touch-action: manipulation;
+      touch-action: none;
+      backdrop-filter: blur(6px);
     }
     .pill.show { display: inline-flex; }
     .card {
       position: fixed;
       right: 14px;
       bottom: 14px;
-      width: 318px;
+      width: 324px;
       max-width: calc(100vw - 24px);
+      max-height: 76dvh;
+      display: flex;
+      flex-direction: column;
       background: #0b1e3a;
       color: #f0f6ff;
       border: 1px solid #2a4d82;
       border-radius: 14px;
-      box-shadow: 0 10px 34px rgba(0,0,0,0.48);
+      box-shadow: 0 10px 34px rgba(0,0,0,0.52);
       overflow: hidden;
       font-size: 13px;
       line-height: 1.4;
       user-select: none;
     }
     .card.hidden { display: none; }
+    .sheet-handle {
+      display: none;
+      width: 38px;
+      height: 4px;
+      border-radius: 999px;
+      background: #3e649c;
+      margin: 6px auto 0;
+    }
     .hd {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 10px 12px;
+      padding: 9px 12px;
       background: #08162c;
       border-bottom: 1px solid #234272;
       cursor: grab;
       touch-action: none;
+      flex: none;
     }
     .hd:active { cursor: grabbing; }
-    .hd-title { font-weight: 700; font-size: 13px; }
+    .hd-actions { display: flex; align-items: center; gap: 6px; }
+    .hd-title { font-weight: 700; font-size: 13.5px; }
     .hd-sub { font-size: 11px; color: #8fb4e8; }
     .icon-btn {
-      background: transparent;
-      border: 1px solid #2b4c7e;
-      color: #d7e8ff;
+      background: #132a4f;
+      border: 1px solid #2e5389;
+      color: #e4f0ff;
       border-radius: 8px;
       min-width: 34px;
       min-height: 34px;
+      padding: 0 8px;
       cursor: pointer;
-      font-size: 15px;
+      font-size: 14px;
+      font-weight: 700;
       display: inline-flex;
       align-items: center;
       justify-content: center;
     }
-    .bd { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .bd {
+      padding: 10px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
     .ident { font-weight: 700; color: #8ad0ff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .bar { display: none; height: 5px; background: #1e3860; border-radius: 999px; overflow: hidden; }
     .bar.show { display: block; }
     .bar-fill { height: 100%; width: 0%; background: #3898ff; transition: width 0.25s ease; }
     .status { font-size: 12.5px; color: #fff; word-break: break-word; }
-    .sub { font-size: 11.5px; color: #9db8df; word-break: break-word; }
+    .sub { font-size: 11.5px; color: #ffd97d; word-break: break-word; display: none; }
     .btns { display: flex; flex-wrap: wrap; gap: 6px; }
     .btn {
       flex: 1 1 auto;
@@ -135,6 +163,7 @@ export function createOverlayHud(options: {
     .btn.danger { background: #b83227; border-color: #d64034; }
 
     @media (max-width: 639px) {
+      .sheet-handle { display: block; }
       .card {
         left: 0 !important;
         right: 0 !important;
@@ -142,31 +171,37 @@ export function createOverlayHud(options: {
         bottom: 0 !important;
         width: 100vw;
         max-width: 100vw;
+        max-height: 72dvh;
         border-radius: 16px 16px 0 0;
         border-inline: 0;
         border-bottom: 0;
-        padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+        padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
       }
-      .hd { cursor: default; }
+      .hd { cursor: default; padding-top: 6px; }
       .btn, .icon-btn { min-height: 44px; font-size: 14px; }
+      .icon-btn { min-width: 44px; }
     }
   `;
 
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'pill';
-  pill.textContent = `PSNLX · ${options.title}`;
+  pill.textContent = `PSNLX · ${options.title} ▲`;
 
   const card = document.createElement('section');
   card.className = 'card';
   card.setAttribute('aria-label', options.title);
   card.innerHTML = `
+    <div class="sheet-handle" aria-hidden="true"></div>
     <div class="hd">
       <div>
         <div class="hd-title">${options.title}</div>
         ${options.subtitle ? `<div class="hd-sub">${options.subtitle}</div>` : ''}
       </div>
-      <button type="button" class="icon-btn" id="min-btn" aria-label="Minimize panel">–</button>
+      <div class="hd-actions">
+        ${options.onHeaderDashboard ? `<button type="button" class="icon-btn" id="hdr-dash" title="Open PSNLX Dashboard" aria-label="Open PSNLX Dashboard">📊</button>` : ''}
+        <button type="button" class="icon-btn" id="min-btn" title="Minimize" aria-label="Minimize panel">–</button>
+      </div>
     </div>
     <div class="bd">
       <div class="ident" id="ident">Detecting account…</div>
@@ -197,9 +232,22 @@ export function createOverlayHud(options: {
     btnEls.set(spec.id, b);
   }
 
+  const updatePillText = () => {
+    if (lastProgress !== null && lastProgress >= 1) {
+      pill.textContent = 'PSNLX · Done ✓ ▲';
+    } else if (lastProgress !== null && lastProgress > 0) {
+      pill.textContent = `PSNLX · ${Math.round(lastProgress * 100)}% ▲`;
+    } else if (lastStatus && lastStatus !== 'Ready.') {
+      pill.textContent = `PSNLX · ${lastStatus.slice(0, 22)}${lastStatus.length > 22 ? '…' : ''} ▲`;
+    } else {
+      pill.textContent = `PSNLX · ${options.title} ▲`;
+    }
+  };
+
   const syncCollapsed = () => {
     card.classList.toggle('hidden', collapsed);
     pill.classList.toggle('show', collapsed);
+    updatePillText();
   };
   syncCollapsed();
 
@@ -207,26 +255,69 @@ export function createOverlayHud(options: {
     collapsed = true;
     syncCollapsed();
   });
-  pill.addEventListener('click', () => {
-    collapsed = false;
-    syncCollapsed();
+  if (options.onHeaderDashboard) {
+    shadow.getElementById('hdr-dash')?.addEventListener('click', options.onHeaderDashboard);
+  }
+
+  // Mobile pill vertical drag + tap-to-expand
+  let pillDrag: { id: number; startY: number; startBottom: number; moved: boolean } | null = null;
+  pill.addEventListener('pointerdown', (e) => {
+    const rect = pill.getBoundingClientRect();
+    pillDrag = {
+      id: e.pointerId,
+      startY: e.clientY,
+      startBottom: window.innerHeight - rect.bottom,
+      moved: false,
+    };
+    pill.setPointerCapture(e.pointerId);
+  });
+  pill.addEventListener('pointermove', (e) => {
+    if (!pillDrag || e.pointerId !== pillDrag.id) return;
+    const dy = pillDrag.startY - e.clientY;
+    if (Math.abs(dy) > 8) pillDrag.moved = true;
+    if (pillDrag.moved) {
+      const nextBottom = Math.max(12, Math.min(window.innerHeight - 64, pillDrag.startBottom + dy));
+      pill.style.bottom = `${nextBottom}px`;
+    }
+  });
+  pill.addEventListener('pointerup', (e) => {
+    if (!pillDrag || e.pointerId !== pillDrag.id) return;
+    const wasTap = !pillDrag.moved;
+    pillDrag = null;
+    if (wasTap) {
+      collapsed = false;
+      syncCollapsed();
+    }
+  });
+  pill.addEventListener('pointercancel', () => {
+    pillDrag = null;
   });
 
-  // Pointer-event drag on desktop (works on touch + stylus + mouse!)
+  // Desktop drag + mobile swipe-down-to-minimize on header
   const hd = card.querySelector('.hd') as HTMLElement;
-  let drag: { id: number; dx: number; dy: number } | null = null;
+  let drag: { id: number; dx: number; dy: number; startY: number } | null = null;
   hd.addEventListener('pointerdown', (e) => {
-    if (isMobile() || (e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button')) return;
     const rect = card.getBoundingClientRect();
-    card.style.right = 'auto';
-    card.style.bottom = 'auto';
-    card.style.left = `${rect.left}px`;
-    card.style.top = `${rect.top}px`;
-    drag = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+    if (!isMobile()) {
+      card.style.right = 'auto';
+      card.style.bottom = 'auto';
+      card.style.left = `${rect.left}px`;
+      card.style.top = `${rect.top}px`;
+    }
+    drag = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top, startY: e.clientY };
     hd.setPointerCapture(e.pointerId);
   });
   hd.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (isMobile()) {
+      if (e.clientY - drag.startY > 42) {
+        drag = null;
+        collapsed = true;
+        syncCollapsed();
+      }
+      return;
+    }
     const x = Math.max(4, Math.min(window.innerWidth - 80, e.clientX - drag.dx));
     const y = Math.max(4, Math.min(window.innerHeight - 48, e.clientY - drag.dy));
     card.style.left = `${x}px`;
@@ -251,22 +342,24 @@ export function createOverlayHud(options: {
       identEl.textContent = text;
     },
     setStatus(text: string) {
+      lastStatus = text;
       statusEl.textContent = text;
-      pill.textContent = collapsed ? `PSNLX · ${text.slice(0, 28)}` : `PSNLX · ${options.title}`;
+      updatePillText();
     },
     setSub(text: string) {
       subEl.textContent = text;
       subEl.style.display = text ? 'block' : 'none';
     },
     setProgress(fraction: number | null) {
+      lastProgress = fraction;
       if (fraction === null) {
         barEl.classList.remove('show');
-        return;
+      } else {
+        const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+        barEl.classList.add('show');
+        barFillEl.style.width = `${pct}%`;
       }
-      const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
-      barEl.classList.add('show');
-      barFillEl.style.width = `${pct}%`;
-      if (collapsed) pill.textContent = `PSNLX · ${pct}%`;
+      updatePillText();
     },
     setCollapsed(next: boolean) {
       collapsed = next;

@@ -1,6 +1,7 @@
 import { extApi, STORAGE_KEYS, type LiveScanStatus, type PanelToBgMessage } from '../shared/browserApi.js';
 
 const LIBRARY_URL = 'https://library.playstation.com/recently-purchased';
+const STORE_URL = 'https://store.playstation.com/';
 const ORDERS_URL = 'https://www.playstation.com/acct/management/';
 
 /**
@@ -80,6 +81,7 @@ extApi.runtime.onMessage.addListener((message: PanelToBgMessage, _sender, sendRe
 
   if (
     message.type !== 'PSNLX_OPEN_LIBRARY' &&
+    message.type !== 'PSNLX_OPEN_STORE' &&
     message.type !== 'PSNLX_OPEN_ORDERS' &&
     message.type !== 'PSNLX_OPEN_DASHBOARD' &&
     message.type !== 'PSNLX_REGISTER_PSNP_SCRIPT'
@@ -92,8 +94,11 @@ extApi.runtime.onMessage.addListener((message: PanelToBgMessage, _sender, sendRe
       if (message.type === 'PSNLX_OPEN_LIBRARY') {
         const tab = await openOrFocusTab('https://library.playstation.com/', LIBRARY_URL);
         sendResponse({ ok: true, tabId: tab?.id });
+      } else if (message.type === 'PSNLX_OPEN_STORE') {
+        const tab = await openOrFocusTab('https://store.playstation.com/', STORE_URL);
+        sendResponse({ ok: true, tabId: tab?.id });
       } else if (message.type === 'PSNLX_OPEN_ORDERS') {
-        const tab = await openOrFocusTab('https://library.playstation.com/', LIBRARY_URL);
+        const tab = await openOrFocusTab('https://store.playstation.com/', STORE_URL);
         sendResponse({ ok: true, tabId: tab?.id, ordersUrl: ORDERS_URL });
       } else if (message.type === 'PSNLX_OPEN_DASHBOARD') {
         const dashUrl = extApi.runtime.getURL('dashboard/index.html');

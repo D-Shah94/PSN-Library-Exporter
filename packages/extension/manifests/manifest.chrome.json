@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PSNLX — Unofficial PlayStation Library Exporter",
-  "version": "9.0.0",
-  "description": "Export your PlayStation game library and purchase history privately from your browser into an interactive dashboard and Excel workbook. No passwords or tokens.",
+  "version": "9.1.0",
+  "description": "Export your PlayStation game library and transaction history privately from your browser into an interactive dashboard and Excel workbook. No passwords or tokens.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -31,6 +31,7 @@
   ],
   "host_permissions": [
     "https://library.playstation.com/*",
+    "https://store.playstation.com/*",
     "https://checkout.playstation.com/*"
   ],
   "optional_permissions": [
@@ -43,6 +44,7 @@
     {
       "matches": [
         "https://library.playstation.com/*",
+        "https://store.playstation.com/*",
         "https://checkout.playstation.com/*"
       ],
       "js": ["content.js"],

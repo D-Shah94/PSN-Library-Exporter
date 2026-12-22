@@ -14,7 +14,7 @@
     "build:proxy": "pnpm --filter @psnlx/igdb-proxy build",
     "package:ext": "pnpm --filter @psnlx/extension package",
     "test": "pnpm --filter @psnlx/core test && pnpm --filter @psnlx/igdb-proxy test",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm build:core && pnpm -r typecheck",
     "icons": "node scripts/generate-icons.mjs"
   },
   "devDependencies": {

@@ -10,7 +10,6 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -20,7 +19,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @psnlx/igdb-proxy test
-      - name: Deploy Cloudflare Worker
+      - name: Deploy Cloudflare Worker (when CLOUDFLARE_API_TOKEN is set)
+        if: ${{ env.HAS_CF != '' }}
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -29,5 +29,6 @@ jobs:
             TWITCH_CLIENT_ID
             TWITCH_CLIENT_SECRET
         env:
+          HAS_CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}

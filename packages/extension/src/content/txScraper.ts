@@ -149,12 +149,8 @@ export class TransactionScraper {
         await this.publishStatus('Waiting for transactions to appear — reload and tap Start again.', null, '');
         return;
       }
-      if (!ctx.account) {
-        await this.publishStatus('Open your PlayStation Library page once while signed in so PSNLX knows your account.', null, '');
-        return;
-      }
       acctText = acctLabel(ctx.region, ctx.account);
-      this.callbacks.onIdentity(acctText);
+      this.callbacks.onIdentity(acctText || ctx.region);
 
       const stored = await storageGet<Record<string, TransactionScanRow>>(STORAGE_KEYS.tx, {});
       const knownOrderIds = new Set(
@@ -355,12 +351,13 @@ export class TransactionScraper {
       this.running = false;
       this.paused = false;
       await this.wakeLock.release();
+      const prev = await storageGet<LiveScanStatus | null>(STORAGE_KEYS.scanStatus, null);
       await storageSet(STORAGE_KEYS.scanStatus, {
         kind: 'idle',
         running: false,
         paused: false,
-        message: 'Idle',
-        progress: null,
+        message: prev?.message ?? 'Idle',
+        progress: prev?.progress === 1 ? 1 : null,
         accountLabel: acctText,
         updatedAt: Date.now(),
       } satisfies LiveScanStatus);

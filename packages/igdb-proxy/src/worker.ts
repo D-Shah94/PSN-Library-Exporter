@@ -69,7 +69,7 @@ async function queryIgdb(
   apicalypseBody: string,
   fetchFn: typeof fetch,
 ): Promise<unknown[]> {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     const token = await getTwitchToken(env, fetchFn);
     const res = await fetchFn('https://api.igdb.com/v4/games', {
       method: 'POST',
@@ -85,12 +85,16 @@ async function queryIgdb(
       cachedToken = null;
       continue;
     }
+    if (res.status === 429 && attempt < 2) {
+      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+      continue;
+    }
     if (!res.ok) {
       throw new Error(`IGDB upstream HTTP ${res.status}`);
     }
     return (await res.json()) as unknown[];
   }
-  throw new Error('IGDB authentication failed');
+  throw new Error('IGDB authentication or rate-limit failure');
 }
 
 export async function handleRequest(
@@ -124,7 +128,6 @@ export async function handleRequest(
     return jsonResponse({ error: 'Proxy credentials not configured' }, 503, env);
   }
 
-  // Check Cloudflare Edge Cache if running inside Workers runtime
   const edgeCache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
   const cacheKey = new Request(url.toString(), { method: 'GET' });
   if (edgeCache) {
@@ -143,6 +146,19 @@ export async function handleRequest(
       const safe = rawQ.replace(/[\\"]/g, ' ').replace(/\s+/g, ' ').trim();
       const body = `search "${safe}"; fields ${FIELDS}; where game_type = (${KEEP_TYPES}); limit 15;`;
       const results = await queryIgdb(env, body, fetchFn);
+      response = jsonResponse(
+        { results, attribution: 'IGDB.com' },
+        200,
+        env,
+        { 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` },
+      );
+    } else if (url.pathname === '/games') {
+      const rawIds = (url.searchParams.get('ids') ?? '').trim();
+      const ids = [...new Set(rawIds.split(',').map((s) => Number.parseInt(s.trim(), 10)).filter((n) => Number.isSafeInteger(n) && n > 0))].slice(0, 50);
+      if (ids.length === 0) {
+        return jsonResponse({ error: 'Provide 1–50 positive integer IDs via ?ids=1,2,3' }, 400, env);
+      }
+      const results = await queryIgdb(env, `fields ${FIELDS}; where id = (${ids.join(',')}); limit ${ids.length};`, fetchFn);
       response = jsonResponse(
         { results, attribution: 'IGDB.com' },
         200,

@@ -316,8 +316,13 @@ export function mergeTransactions(
   );
 
   const book = new Map<string, TransactionRecord>();
+  const unpricedByOrder = new Map<string, string>();
   for (const t of ws.transactions) {
-    book.set(txDedupeKey(t), t);
+    const k = txDedupeKey(t);
+    book.set(k, t);
+    if (t.orderId && t.amount === null) {
+      unpricedByOrder.set(`${t.region}|${t.orderId}`, k);
+    }
   }
 
   let added = 0;
@@ -335,11 +340,31 @@ export function mergeTransactions(
       account: str(r.account),
       details: redactPii(r.details),
     };
+
+    // If an unpriced Order History placeholder exists for this Order ID, upgrade it instead of duplicating
+    const orderTag = rec.orderId ? `${rec.region}|${rec.orderId}` : '';
+    if (orderTag && rec.amount !== null && unpricedByOrder.has(orderTag)) {
+      const oldKey = unpricedByOrder.get(orderTag)!;
+      const oldRec = book.get(oldKey);
+      if (oldRec && !rec.details && oldRec.details) rec.details = oldRec.details;
+      book.delete(oldKey);
+      unpricedByOrder.delete(orderTag);
+    }
+
+    // Conversely, never let an unpriced Order History row duplicate an already-priced Transaction History row
+    if (rec.orderId && rec.amount === null) {
+      const alreadyPriced = [...book.values()].some(
+        (t) => t.orderId === rec.orderId && (!rec.region || t.region === rec.region) && t.amount !== null,
+      );
+      if (alreadyPriced) continue;
+    }
+
     const key = txDedupeKey(rec);
     const existing = book.get(key);
     if (!existing) {
       added++;
       book.set(key, rec);
+      if (orderTag && rec.amount === null) unpricedByOrder.set(orderTag, key);
     } else {
       if (!rec.details && existing.details) rec.details = existing.details;
       book.set(key, rec);

@@ -60,13 +60,26 @@ export async function loadWorkspace(): Promise<{ workspace: PersistedWorkspace; 
       EXT_CAPTURE_KEYS.lib,
       EXT_CAPTURE_KEYS.tx,
       EXT_CAPTURE_KEYS.trophies,
+      EXT_CAPTURE_KEYS.scans,
     ]);
 
     const libMap = (bag[EXT_CAPTURE_KEYS.lib] ?? {}) as Record<string, LibraryScanRow>;
+    const scansMap = (bag[EXT_CAPTURE_KEYS.scans] ?? {}) as Record<string, { complete?: boolean }>;
     const libRows = Object.values(libMap);
     if (libRows.length > 0) {
-      const res = mergeLibraryScan(ws, libRows, 'extension-capture', false);
-      syncedNew += res.added;
+      // Group by region+account so incomplete/in-progress scans merge with partial=true
+      const byAcct = new Map<string, LibraryScanRow[]>();
+      for (const r of libRows) {
+        const k = `${r.region}|${r.account || ''}|${r.tab || 'recently-purchased'}`;
+        const list = byAcct.get(k) ?? [];
+        list.push(r);
+        byAcct.set(k, list);
+      }
+      for (const [k, rows] of byAcct) {
+        const isComplete = Boolean(scansMap[`lib|${k}`]?.complete);
+        const res = mergeLibraryScan(ws, rows, 'extension-capture', !isComplete);
+        syncedNew += res.added;
+      }
     }
 
     const txMap = (bag[EXT_CAPTURE_KEYS.tx] ?? {}) as Record<string, TransactionScanRow>;

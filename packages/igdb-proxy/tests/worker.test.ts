@@ -70,5 +70,15 @@ describe('igdb-proxy Cloudflare Worker', () => {
 
     const notFound = await handleRequest(new Request('https://proxy.example/game/abc'), mockEnv);
     expect(notFound.status).toBe(404);
+
+    const batch = await handleRequest(
+      new Request('https://proxy.example/games?ids=20065,113112'),
+      mockEnv,
+      undefined,
+      mockFetch,
+    );
+    expect(batch.status).toBe(200);
+    const batchJson = (await batch.json()) as { results: Array<{ id: number }> };
+    expect(batchJson.results).toHaveLength(1);
   });
 });

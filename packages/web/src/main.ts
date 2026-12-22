@@ -2,7 +2,6 @@ import './styles.css';
 import {
   ALL_TYPES,
   baseKey,
-  buildWorkbookBuffer,
   collKey,
   createEmptyWorkspace,
   CURRENCY_SYMBOL,
@@ -11,7 +10,6 @@ import {
   formatMoney,
   hydrateFxRates,
   igdbNorm,
-  importPreviousWorkbook,
   lookupFxRate,
   mergeLibraryScan,
   mergeTransactions,
@@ -33,8 +31,8 @@ import {
   type PlayStatus,
   type Priority,
   type ReconcileResult,
-  type WorkbookMode,
 } from '@psnlx/core';
+import type { WorkbookMode } from '@psnlx/core/excel';
 import {
   isRunningInExtension,
   loadWorkspace,
@@ -47,6 +45,7 @@ import { buildSampleWorkspace } from './demoData.js';
 type TabId = 'library' | 'spend' | 'review' | 'import' | 'export';
 type FilterId = 'all' | 'purchased' | 'psplus' | 'backlog' | 'playing' | 'finished' | 'platinum';
 type SortId = 'name' | 'acquired' | 'price' | 'trophy' | 'igdb';
+type ThemePref = 'system' | 'light' | 'dark';
 
 const COMMON_CURRENCIES = [
   'GBP',
@@ -75,11 +74,28 @@ let workspace: PersistedWorkspace = createEmptyWorkspace();
 let reconciled: ReconcileResult = reconcileWorkspace(workspace);
 let activeTab: TabId = 'library';
 let libraryFilter: FilterId = 'all';
+let libraryPlatformFilter = 'all';
+let libraryRegionFilter = 'all';
 let librarySort: SortId = 'name';
 let libraryViewMode: 'grid' | 'table' = 'grid';
 let searchQuery = '';
+let txSearchQuery = '';
+let txCategoryFilter = 'all';
+let themePref: ThemePref = (localStorage.getItem('psnlx_theme') as ThemePref) || 'system';
 let busyMessage = '';
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function applyTheme(pref: ThemePref) {
+  themePref = pref;
+  try {
+    localStorage.setItem('psnlx_theme', pref);
+  } catch {
+    // Ignore storage errors
+  }
+  const root = document.documentElement;
+  if (pref === 'system') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme', pref);
+}
 
 function esc(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => {
@@ -159,6 +175,14 @@ function getFilteredGames(): LibraryGame[] {
     if (q) {
       const hay = `${g.name} ${g.platforms} ${g.regions} ${g.notes} ${g.access}`.toLowerCase();
       if (!hay.includes(q)) return false;
+    }
+    if (libraryPlatformFilter !== 'all') {
+      const plats = g.platforms.split('+').map((p) => p.trim().toUpperCase());
+      if (!plats.includes(libraryPlatformFilter)) return false;
+    }
+    if (libraryRegionFilter !== 'all') {
+      const regs = g.regions.split(',').map((r) => r.trim().toUpperCase());
+      if (!regs.includes(libraryRegionFilter)) return false;
     }
     switch (libraryFilter) {
       case 'purchased':
@@ -271,6 +295,7 @@ async function handleImportedFiles(files: FileList | File[]) {
         backupLoaded = true;
       } else if (lower.endsWith('.xlsx') || lower.endsWith('.xlsm')) {
         const buf = await file.arrayBuffer();
+        const { importPreviousWorkbook } = await import('@psnlx/core/excel');
         const prev = await importPreviousWorkbook(buf);
         if (prev.baseCurrency && !workspace.baseCurrency) workspace.baseCurrency = prev.baseCurrency;
         if (prev.editions.length > 0 && workspace.editions.length === 0) {
@@ -388,6 +413,7 @@ async function exportWorkbook(mode: WorkbookMode) {
   busyMessage = 'Building your Excel workbook…';
   render();
   try {
+    const { buildWorkbookBuffer } = await import('@psnlx/core/excel');
     const bytes = await buildWorkbookBuffer(workspace, reconciled, { mode });
     const today = new Date().toISOString().slice(0, 10);
     const suffix = mode === 'google-sheets' ? '_GoogleSheets' : '';
@@ -406,6 +432,78 @@ async function exportWorkbook(mode: WorkbookMode) {
 }
 
 // ---- Native <dialog> Modals ------------------------------------------------------------
+
+function openRandomPickDialog() {
+  const existing = document.getElementById('random-pick-dialog') as HTMLDialogElement | null;
+  existing?.remove();
+
+  const visible = getFilteredGames();
+  const backlogPool = visible.filter((g) => !g.played && (g.status === '' || g.status === 'Backlog'));
+  const pool = backlogPool.length > 0 ? backlogPool : visible;
+  if (pool.length === 0) {
+    showToast('No games available in the current filter.');
+    return;
+  }
+
+  let picked = pool[Math.floor(Math.random() * pool.length)]!;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'random-pick-dialog';
+  dialog.setAttribute('closedby', 'any');
+  dialog.setAttribute('aria-labelledby', 'pick-title');
+
+  const draw = () => {
+    const initials = picked.name.slice(0, 2).toUpperCase();
+    dialog.innerHTML = `
+      <div class="dialog-head">
+        <h1 id="pick-title" style="font-size:1.1rem">🎲 Next Game to Play</h1>
+        <button type="button" class="btn btn-sm" id="pick-close" aria-label="Close">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div style="display:flex;gap:0.9rem;align-items:center">
+          ${
+            picked.imageUrl
+              ? `<img class="cover-thumb" src="${esc(picked.imageUrl)}" alt="" />`
+              : `<div class="cover-thumb" aria-hidden="true">${esc(initials)}</div>`
+          }
+          <div style="min-inline-size:0">
+            <div style="font-size:1.1rem;font-weight:800">${esc(picked.name)}</div>
+            <div class="pill-row">
+              ${picked.platforms ? `<span class="pill">${esc(picked.platforms)}</span>` : ''}
+              <span class="pill">${esc(picked.access)}</span>
+              ${picked.regions ? `<span class="pill">${esc(picked.regions)}</span>` : ''}
+              ${picked.criticIgdb != null ? `<span class="pill">IGDB ${picked.criticIgdb}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <p class="small muted" style="margin:0">Picked randomly from ${pool.length} ${backlogPool.length > 0 ? 'unplayed backlog' : 'filtered'} game${pool.length === 1 ? '' : 's'}.</p>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="btn" id="pick-again">🎲 Pick Another</button>
+        <button type="button" class="btn btn-primary" id="pick-play" autofocus>▶ Mark as Playing</button>
+      </div>
+    `;
+    dialog.querySelector('#pick-close')?.addEventListener('click', () => dialog.close());
+    dialog.querySelector('#pick-again')?.addEventListener('click', () => {
+      if (pool.length > 1) {
+        const nextCandidates = pool.filter((g) => g.key !== picked.key);
+        picked = nextCandidates[Math.floor(Math.random() * nextCandidates.length)]!;
+      }
+      draw();
+    });
+    dialog.querySelector('#pick-play')?.addEventListener('click', async () => {
+      const k = norm(picked.name);
+      workspace.userMeta[k] = { ...workspace.userMeta[k], status: 'Playing' };
+      dialog.close();
+      await recomputeAndSave(true);
+      showToast(`Marked "${picked.name}" as Playing — have fun!`);
+    });
+  };
+
+  document.body.appendChild(dialog);
+  attachDialogLightDismiss(dialog);
+  draw();
+  dialog.showModal();
+}
 
 function openGameModal(game: LibraryGame) {
   const existing = document.getElementById('game-edit-dialog') as HTMLDialogElement | null;
@@ -665,6 +763,21 @@ function renderLibraryTab(): string {
     </div>
   `;
 
+  const allPlatforms = [
+    ...new Set(
+      reconciled.library
+        .flatMap((g) => g.platforms.split('+').map((p) => p.trim().toUpperCase()))
+        .filter(Boolean),
+    ),
+  ].sort();
+  const allRegions = [
+    ...new Set(
+      reconciled.library
+        .flatMap((g) => g.regions.split(',').map((r) => r.trim().toUpperCase()))
+        .filter(Boolean),
+    ),
+  ].sort();
+
   return `
     <div class="kpi-grid">
       <div class="kpi-card">
@@ -691,6 +804,22 @@ function renderLibraryTab(): string {
 
     <div class="toolbar">
       <input id="lib-search" class="input search-box" type="search" placeholder="Search games, platforms, regions, notes…" value="${esc(searchQuery)}" aria-label="Search library" />
+      ${
+        allPlatforms.length > 1
+          ? `<select id="lib-platform" class="select" aria-label="Filter by platform">
+              <option value="all" ${libraryPlatformFilter === 'all' ? 'selected' : ''}>All Platforms</option>
+              ${allPlatforms.map((p) => `<option value="${esc(p)}" ${libraryPlatformFilter === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+            </select>`
+          : ''
+      }
+      ${
+        allRegions.length > 1
+          ? `<select id="lib-region" class="select" aria-label="Filter by region">
+              <option value="all" ${libraryRegionFilter === 'all' ? 'selected' : ''}>All Regions</option>
+              ${allRegions.map((r) => `<option value="${esc(r)}" ${libraryRegionFilter === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+            </select>`
+          : ''
+      }
       <select id="lib-sort" class="select" aria-label="Sort library">
         <option value="name" ${librarySort === 'name' ? 'selected' : ''}>Sort: A → Z</option>
         <option value="acquired" ${librarySort === 'acquired' ? 'selected' : ''}>Sort: Newest Acquired</option>
@@ -698,6 +827,7 @@ function renderLibraryTab(): string {
         <option value="trophy" ${librarySort === 'trophy' ? 'selected' : ''}>Sort: Trophy %</option>
         <option value="igdb" ${librarySort === 'igdb' ? 'selected' : ''}>Sort: IGDB / Rating</option>
       </select>
+      <button type="button" class="btn" id="btn-random-pick" title="Pick a random game from your backlog">🎲 Pick</button>
       <button type="button" class="btn" id="toggle-view" aria-label="Switch view mode">
         ${libraryViewMode === 'grid' ? '☰ Table' : '⊞ Cards'}
       </button>
@@ -830,6 +960,71 @@ function renderSpendTab(): string {
     `
         : ''
     }
+
+    <section class="card" style="margin-top:1rem">
+      <div class="toolbar" style="margin-bottom:0.75rem">
+        <h2 style="margin-right:auto">Transaction History (${reconciled.transactions.length})</h2>
+        <input id="tx-search" class="input" type="search" placeholder="Search title, order ID, account…" value="${esc(txSearchQuery)}" aria-label="Search transactions" style="min-width:190px;flex:1 1 190px;max-width:300px" />
+        <select id="tx-cat-filter" class="select" aria-label="Filter transaction category">
+          <option value="all" ${txCategoryFilter === 'all' ? 'selected' : ''}>All Categories</option>
+          ${[...new Set(reconciled.transactions.map((t) => t.category || 'Other'))]
+            .sort()
+            .map((cat) => `<option value="${esc(cat)}" ${txCategoryFilter === cat ? 'selected' : ''}>${esc(cat)}</option>`)
+            .join('')}
+        </select>
+      </div>
+      ${(() => {
+        const q = txSearchQuery.trim().toLowerCase();
+        const filteredTx = reconciled.transactions.filter((t) => {
+          if (txCategoryFilter !== 'all' && (t.category || 'Other') !== txCategoryFilter) return false;
+          if (q) {
+            const hay = `${t.name} ${t.orderId} ${t.account} ${t.region} ${t.category ?? ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+        if (filteredTx.length === 0) {
+          return `<p class="small muted">No transactions match that filter.</p>`;
+        }
+        return `
+          <div class="table-wrapper" tabindex="0" role="region" aria-label="Transaction history">
+            <table class="data-table">
+              <caption>PlayStation Transaction History (${filteredTx.length} shown)</caption>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Description</th>
+                  <th>Category</th>
+                  <th>Account</th>
+                  <th>Amount</th>
+                  <th>Order ID</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filteredTx
+                  .slice(0, 150)
+                  .map((t) => {
+                    const cur = (t.currency || REGION_CURRENCY[t.region] || base).toUpperCase();
+                    const amtStr = t.amount !== null ? formatMoney(t.amount, cur) : '—';
+                    return `
+                      <tr>
+                        <th style="white-space:nowrap">${esc(t.date || '—')}</th>
+                        <td data-label="Description">${esc(t.name)}</td>
+                        <td data-label="Category"><span class="pill">${esc(t.category || 'Other')}</span></td>
+                        <td data-label="Account">${esc(t.account ? `${t.region} · ${t.account}` : t.region || '—')}</td>
+                        <td data-label="Amount" style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(amtStr)}</td>
+                        <td data-label="Order ID" class="small muted">${esc(t.orderId || '—')}</td>
+                      </tr>
+                    `;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+          ${filteredTx.length > 150 ? `<p class="small muted" style="margin-top:0.5rem">Showing first 150 of ${filteredTx.length} matching transactions — narrow your search or export Excel for all rows.</p>` : ''}
+        `;
+      })()}
+    </section>
   `;
 }
 
@@ -838,8 +1033,36 @@ function renderReviewTab(): string {
   const otherReviews = reconciled.matchReview.filter((r) => r.kind !== 'collision');
   const igdbReviews = reconciled.igdbReview;
   const unmatchedTrophies = reconciled.unmatchedTrophies;
+  const hiddenNonGames = reconciled.mergedEditions.filter((e) => e.type !== 'Game');
   const totalIssues =
     collisions.length + otherReviews.length + igdbReviews.length + unmatchedTrophies.length;
+
+  const hiddenSection =
+    hiddenNonGames.length > 0
+      ? `
+      <section class="card" style="margin-top:1rem">
+        <details>
+          <summary style="cursor:pointer;font-weight:700">Hidden Non-Game Items (${hiddenNonGames.length} demos, apps, soundtracks, add-ons)</summary>
+          <p class="small muted" style="margin:0.5rem 0">Auto-hidden from your main Games list. If a real game was misclassified, tap <strong>Move to Games</strong>.</p>
+          ${hiddenNonGames
+            .slice(0, 60)
+            .map(
+              (ed) => `
+            <div class="review-card" style="flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap">
+              <div>
+                <strong>${esc(ed.name)}</strong>
+                <span class="pill" style="margin-left:0.4rem">${esc(ed.type)}</span>
+                ${ed.platform ? `<span class="pill">${esc(ed.platform)}</span>` : ''}
+              </div>
+              <button type="button" class="btn btn-sm btn-restore-game" data-restore-name="${esc(ed.name)}">Move to Games</button>
+            </div>
+          `,
+            )
+            .join('')}
+        </details>
+      </section>
+    `
+      : '';
 
   if (totalIssues === 0) {
     return `
@@ -847,6 +1070,7 @@ function renderReviewTab(): string {
         <h2>✓ Everything Looks Clean!</h2>
         <p class="muted">No ambiguous transactions, duplicate remakes, or unmatched trophies need your attention right now.</p>
       </div>
+      ${hiddenSection}
     `;
   }
 
@@ -972,6 +1196,7 @@ function renderReviewTab(): string {
     `
         : ''
     }
+    ${hiddenSection}
   `;
 }
 
@@ -1062,6 +1287,15 @@ function renderExportTab(): string {
       <section class="card">
         <h2>Settings & Enrichment</h2>
         <div class="field-group" style="margin-top:0.75rem">
+          <label for="s-theme">Appearance</label>
+          <select id="s-theme" class="select">
+            <option value="system" ${themePref === 'system' ? 'selected' : ''}>Match System Theme</option>
+            <option value="light" ${themePref === 'light' ? 'selected' : ''}>Light Mode</option>
+            <option value="dark" ${themePref === 'dark' ? 'selected' : ''}>Dark Mode</option>
+          </select>
+        </div>
+
+        <div class="field-group" style="margin-top:0.85rem">
           <label for="s-base-currency">Base Currency for All Totals</label>
           <div style="display:flex;gap:0.5rem">
             <select id="s-base-currency" class="select" style="flex:1">
@@ -1214,11 +1448,25 @@ function wireEvents() {
     }
   });
 
+  const platEl = document.getElementById('lib-platform') as HTMLSelectElement | null;
+  platEl?.addEventListener('change', () => {
+    libraryPlatformFilter = platEl.value;
+    render();
+  });
+
+  const regEl = document.getElementById('lib-region') as HTMLSelectElement | null;
+  regEl?.addEventListener('change', () => {
+    libraryRegionFilter = regEl.value;
+    render();
+  });
+
   const sortEl = document.getElementById('lib-sort') as HTMLSelectElement | null;
   sortEl?.addEventListener('change', () => {
     librarySort = sortEl.value as SortId;
     render();
   });
+
+  document.getElementById('btn-random-pick')?.addEventListener('click', () => openRandomPickDialog());
 
   document.getElementById('toggle-view')?.addEventListener('click', () => {
     libraryViewMode = libraryViewMode === 'grid' ? 'table' : 'grid';
@@ -1243,6 +1491,24 @@ function wireEvents() {
   document.getElementById('btn-refresh-fx')?.addEventListener('click', () => void refreshFx(false));
   document.getElementById('btn-refresh-fx-settings')?.addEventListener('click', () => void refreshFx(false));
 
+  const txSearchEl = document.getElementById('tx-search') as HTMLInputElement | null;
+  txSearchEl?.addEventListener('input', () => {
+    txSearchQuery = txSearchEl.value;
+    const caret = txSearchEl.selectionStart ?? txSearchQuery.length;
+    render();
+    const next = document.getElementById('tx-search') as HTMLInputElement | null;
+    if (next) {
+      next.focus();
+      next.setSelectionRange(caret, caret);
+    }
+  });
+
+  const txCatEl = document.getElementById('tx-cat-filter') as HTMLSelectElement | null;
+  txCatEl?.addEventListener('change', () => {
+    txCategoryFilter = txCatEl.value;
+    render();
+  });
+
   document.querySelectorAll<HTMLInputElement>('.wallet-reported-input').forEach((inp) => {
     inp.addEventListener('change', async () => {
       const w = inp.dataset.wallet;
@@ -1256,6 +1522,15 @@ function wireEvents() {
   });
 
   // Review & Fix controls
+  document.querySelectorAll<HTMLButtonElement>('.btn-restore-game').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nm = btn.dataset.restoreName;
+      if (!nm) return;
+      workspace.overrides.typeOverrides[norm(nm)] = 'Game';
+      await recomputeAndSave(true);
+      showToast(`Moved "${nm}" into your Games library.`);
+    });
+  });
   const collisions = reconciled.matchReview.filter((r) => r.kind === 'collision');
   document.querySelectorAll<HTMLButtonElement>('.btn-split-collision').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -1406,6 +1681,12 @@ function wireEvents() {
     downloadBlob(`psnlx-transactions_${today}.csv`, '\ufeff' + csv, 'text/csv;charset=utf-8');
   });
 
+  const themeSel = document.getElementById('s-theme') as HTMLSelectElement | null;
+  themeSel?.addEventListener('change', () => {
+    applyTheme(themeSel.value as ThemePref);
+    showToast(`Theme set to ${themeSel.options[themeSel.selectedIndex]?.text ?? themePref}.`);
+  });
+
   const baseSel = document.getElementById('s-base-currency') as HTMLSelectElement | null;
   baseSel?.addEventListener('change', async () => {
     workspace.baseCurrency = baseSel.value;
@@ -1427,6 +1708,7 @@ function wireEvents() {
 // ---- Bootstrap -------------------------------------------------------------------------
 
 async function boot() {
+  applyTheme(themePref);
   if ('serviceWorker' in navigator && !isRunningInExtension() && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }

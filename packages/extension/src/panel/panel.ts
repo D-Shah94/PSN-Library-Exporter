@@ -36,18 +36,33 @@ async function refreshSummary(): Promise<void> {
   const liveMsg = document.getElementById('live-msg');
   const liveBar = document.getElementById('live-bar');
 
-  if (liveBox && status?.running) {
+  const pauseBtn = document.getElementById('btn-pause');
+  const stopBtn = document.getElementById('btn-stop');
+  const recentDone =
+    Boolean(
+      status &&
+        !status.running &&
+        status.message &&
+        status.message !== 'Idle' &&
+        Date.now() - status.updatedAt < 10 * 60 * 1000,
+    );
+
+  if (liveBox && (status?.running || recentDone)) {
     liveBox.hidden = false;
     if (liveTitle) {
-      liveTitle.textContent = status.accountLabel
-        ? `Scanning ${status.accountLabel}`
-        : 'Scanning PlayStation…';
+      liveTitle.textContent = status!.running
+        ? status!.accountLabel
+          ? `Scanning ${status!.accountLabel}`
+          : 'Scanning PlayStation…'
+        : `Last Scan${status!.accountLabel ? ` · ${status!.accountLabel}` : ''}`;
     }
-    if (liveMsg) liveMsg.textContent = status.message;
+    if (liveMsg) liveMsg.textContent = status!.message;
     if (liveBar) {
       liveBar.style.width =
-        status.progress !== null ? `${Math.round(status.progress * 100)}%` : '30%';
+        status!.progress !== null ? `${Math.round(status!.progress * 100)}%` : status!.running ? '30%' : '100%';
     }
+    if (pauseBtn) pauseBtn.hidden = !status!.running;
+    if (stopBtn) stopBtn.hidden = !status!.running;
   } else if (liveBox) {
     liveBox.hidden = true;
   }

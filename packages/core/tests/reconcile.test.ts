@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildWorkbookBuffer,
   chooseIgdbCandidate,
   createEmptyWorkspace,
   detectCsvKind,
-  importPreviousWorkbook,
   mergeLibraryScan,
   mergeTransactions,
   parseOrderDetails,
   parsePsnpHtml,
   reconcileWorkspace,
 } from '../src/index.js';
+import { buildWorkbookBuffer, importPreviousWorkbook } from '../src/excel.js';
 
 describe('reconcile, parsers & workbook round-trip', () => {
   it('detects igdb_overrides.csv as an override file rather than a scan', () => {
@@ -231,5 +230,56 @@ describe('reconcile, parsers & workbook round-trip', () => {
 
     const withoutHint = chooseIgdbCandidate(cands, 'Resident Evil 4', 'PS4');
     expect(withoutHint.label).toBe('Check');
+  });
+
+  it('upgrades unpriced Order History placeholders when priced Transaction History arrives for the same Order ID', () => {
+    const ws = createEmptyWorkspace();
+    // 1. User scans Order History first (no price)
+    mergeTransactions(ws, [
+      {
+        dateRaw: '5 December 2026',
+        name: 'Amnesia: The Bunker',
+        amountRaw: '',
+        orderId: '787097964925852',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerOne',
+        details: '',
+      },
+    ]);
+    expect(ws.transactions).toHaveLength(1);
+    expect(ws.transactions[0]!.amount).toBeNull();
+
+    // 2. User later scans Transaction History (has real price)
+    mergeTransactions(ws, [
+      {
+        dateRaw: '05/12/2026',
+        name: 'Amnesia: The Bunker',
+        amountRaw: '£19.99',
+        orderId: '787097964925852',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerOne',
+        details: 'Payment Method | Charge wallet | £19.99 | DETAILS | Amnesia: The Bunker | £19.99 | Total | £19.99',
+      },
+    ]);
+    expect(ws.transactions).toHaveLength(1);
+    expect(ws.transactions[0]!.amount).toBe(19.99);
+
+    // 3. Re-scanning Order History again never duplicates the priced record
+    mergeTransactions(ws, [
+      {
+        dateRaw: '5 December 2026',
+        name: 'Amnesia: The Bunker',
+        amountRaw: '',
+        orderId: '787097964925852',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerOne',
+        details: '',
+      },
+    ]);
+    expect(ws.transactions).toHaveLength(1);
+    expect(ws.transactions[0]!.amount).toBe(19.99);
   });
 });

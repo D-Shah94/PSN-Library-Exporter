@@ -108,12 +108,13 @@ English
 **Visibility**: Public
 **Regions**: All regions
 **Targets**:
-- Chrome Web Store (`release/psnlx-chrome-v9.1.0.zip`)
-- Firefox Add-ons / AMO for Desktop & Firefox Android (`release/psnlx-firefox-v9.1.0.xpi`)
+- Chrome Web Store (`release/psnlx-chrome-v9.2.0.zip`)
+- Firefox Add-ons / AMO for Desktop & Firefox Android (`release/psnlx-firefox-v9.2.0.xpi`)
 
 ## Version History
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
+| 9.2.0 | 2026-12-22 | Lazy-loaded ExcelJS for ~90% smaller dashboard startup bundle, Order History -> Transaction History orderId deduplication, incomplete-scan guard preventing false Missing flags, resilient PSN identity & first-run full scan detection, Backlog Roulette ("Pick a game"), Platform/Region filters, searchable Transaction History explorer, Hidden Non-Games restore in Review tab, and Light/Dark/System theme switcher. | Draft |
 | 9.1.0 | 2026-12-22 | Added Order History & Order Details support (with clear guidance to Transaction History for full prices), PlayStation Store identity sharing, "Last 3 Months" date filter alert, and improved Firefox Android mobile HUD (bottom-left draggable pill, swipe-down bottom sheet, header Dashboard shortcut). | Draft |
 | 9.0.0 | 2026-12-21 | Initial Manifest V3 release for Chrome/Edge, Firefox Desktop, and Firefox Android with built-in interactive dashboard, universal offline Excel export, incremental Quick Sync, and mobile bottom-sheet UI. | Draft |

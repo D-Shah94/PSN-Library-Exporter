@@ -13,6 +13,10 @@
     "./lite": {
       "types": "./dist/lite.d.ts",
       "import": "./dist/lite.js"
+    },
+    "./excel": {
+      "types": "./dist/excel.d.ts",
+      "import": "./dist/excel.js"
     }
   },
   "scripts": {

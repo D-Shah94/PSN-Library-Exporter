@@ -38,6 +38,24 @@ async function waitFor(fn: () => boolean, ms: number, step = 200): Promise<boole
   return false;
 }
 
+function findUserDataRecursive(obj: unknown, depth = 0): { onlineId?: string; country?: string } | null {
+  if (!obj || typeof obj !== 'object' || depth > 6) return null;
+  const rec = obj as Record<string, unknown>;
+  if (typeof rec.onlineId === 'string' && rec.onlineId.trim()) {
+    return {
+      onlineId: rec.onlineId,
+      country: typeof rec.country === 'string' ? rec.country : undefined,
+    };
+  }
+  for (const val of Object.values(rec)) {
+    if (val && typeof val === 'object') {
+      const hit = findUserDataRecursive(val, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 export function readOwnIdentity(): { account: string; region: string } {
   let account = '';
   let region = '';
@@ -47,7 +65,7 @@ export function readOwnIdentity(): { account: string; region: string } {
       const parsed = JSON.parse(el.textContent) as {
         props?: { appProps?: { session?: { userData?: { onlineId?: string; country?: string } } } };
       };
-      const u = parsed.props?.appProps?.session?.userData;
+      const u = parsed.props?.appProps?.session?.userData ?? findUserDataRecursive(parsed);
       account = String(u?.onlineId ?? '').trim();
       region = normalizeRegion(String(u?.country ?? ''));
     }
@@ -57,6 +75,9 @@ export function readOwnIdentity(): { account: string; region: string } {
   if (!account) {
     const hdr = document.querySelector(LIB_SELECTORS.headerOnlineId);
     if (hdr?.textContent) account = hdr.textContent.trim();
+  }
+  if (!region) {
+    region = regionFromLocale(document.documentElement.lang);
   }
   return { account, region };
 }
@@ -336,15 +357,21 @@ export class LibraryScraper {
       const firstTile = this.tiles()[0];
       const tileRegion = firstTile ? this.parseTile(firstTile, 1, '')?.region ?? '' : '';
       const region = normalizeRegion(tileRegion || own.region);
-      const account = own.account;
+      let account = own.account;
+      if (!account) {
+        const shared = await storageGet<AccountIdentity | null>(STORAGE_KEYS.ident, null);
+        if (shared?.account && (!region || !shared.region || shared.region === region)) {
+          account = shared.account;
+        }
+      }
 
-      if (!region || !account) {
-        await this.publishStatus('Account not detected — reload this page while signed in, then tap Start.', null, '');
+      if (!region) {
+        await this.publishStatus('Region not detected yet — wait for tiles to load, then tap Start.', null, '');
         return;
       }
-      await rememberIdentity({ account, region });
+      if (account) await rememberIdentity({ account, region });
       acctText = acctLabel(region, account);
-      this.callbacks.onIdentity(acctText);
+      this.callbacks.onIdentity(acctText || region);
 
       const items = await storageGet<Record<string, LibraryScanRow>>(STORAGE_KEYS.lib, {});
       const checkpoints = await storageGet<Record<string, ScanCheckpoint>>(STORAGE_KEYS.checkpoint, {});
@@ -354,8 +381,11 @@ export class LibraryScraper {
         Object.values(items).filter((r) => r.region === region && (r.account || '') === account).length;
       const total = this.reportedTotal();
 
+      // If no games are stored yet for this account, treat Quick Sync as a checkpointed first full scan!
+      const effectiveQuick = options.quick && countFor() > 0;
+
       let cp: ScanCheckpoint | null = null;
-      if (!options.quick) {
+      if (!effectiveQuick) {
         const rawCp = checkpoints[acctKey];
         if (
           rawCp &&
@@ -365,7 +395,7 @@ export class LibraryScraper {
           (!rawCp.total || !total || rawCp.total === total)
         ) {
           cp = rawCp;
-        } else {
+        } else if (!options.quick) {
           for (const k of Object.keys(items)) {
             if (items[k]?.region === region && (items[k]?.account || '') === account) delete items[k];
           }
@@ -390,6 +420,7 @@ export class LibraryScraper {
 
       let pages = 0;
       let quickAddedTotal = 0;
+      let finalMessage = '';
 
       while (!this.stopRequested && pages < CFG.maxPages) {
         await this.tick();
@@ -402,7 +433,7 @@ export class LibraryScraper {
         const n = this.currentPageNo();
         const pagesTotal = this.totalPages();
         await this.publishStatus(
-          `${options.quick ? 'Quick Sync' : 'Scanning'} page ${n} of ${pagesTotal} (${countFor()}${total ? `/${total}` : ''} games)…`,
+          `${effectiveQuick ? 'Quick Sync' : 'Scanning'} page ${n} of ${pagesTotal} (${countFor()}${total ? `/${total}` : ''} games)…`,
           n / pagesTotal,
           acctText,
         );
@@ -410,7 +441,8 @@ export class LibraryScraper {
         const settled = await this.settle();
         if (this.stopRequested) break;
         if (!settled) {
-          await this.publishStatus(`Page ${n} timed out. Saved progress — tap Start to resume.`, null, acctText);
+          finalMessage = `Page ${n} timed out. Saved progress — tap Start to resume.`;
+          await this.publishStatus(finalMessage, null, acctText);
           return;
         }
 
@@ -429,7 +461,7 @@ export class LibraryScraper {
         await storageSet(STORAGE_KEYS.lib, items);
         pages++;
 
-        if (!options.quick) {
+        if (!effectiveQuick) {
           checkpoints[acctKey] = { page: n, rows: countFor(), total, at: new Date().toISOString() };
           await storageSet(STORAGE_KEYS.checkpoint, checkpoints);
         }
@@ -442,13 +474,9 @@ export class LibraryScraper {
         };
         await storageSet(STORAGE_KEYS.scans, scans);
 
-        // Smart Incremental Quick Sync stop: once an entire page has zero new titles, we caught up!
-        if (options.quick && addedOnPage === 0) {
-          await this.publishStatus(
-            `Quick Sync complete! Found ${quickAddedTotal} new game${quickAddedTotal === 1 ? '' : 's'} (${countFor()} total stored).`,
-            1,
-            acctText,
-          );
+        if (effectiveQuick && addedOnPage === 0) {
+          finalMessage = `Quick Sync complete! Found ${quickAddedTotal} new game${quickAddedTotal === 1 ? '' : 's'} (${countFor()} total stored).`;
+          await this.publishStatus(finalMessage, 1, acctText);
           scans[`lib|${region}|${account}|${PURCHASED_TAB}`] = {
             at: new Date().toISOString(),
             rows: countFor(),
@@ -467,7 +495,8 @@ export class LibraryScraper {
         const r = await this.stepPage(1, countFor(), acctText);
         if (r === 'end' || r === 'stopped') break;
         if (r === 'stuck') {
-          await this.publishStatus(`Paused at page ${n} — tap Start to resume from here.`, null, acctText);
+          finalMessage = `Paused at page ${n} — tap Start to resume from here.`;
+          await this.publishStatus(finalMessage, null, acctText);
           return;
         }
       }
@@ -486,25 +515,23 @@ export class LibraryScraper {
       };
       await storageSet(STORAGE_KEYS.scans, scans);
 
-      await this.publishStatus(
-        complete
-          ? `Done! Captured ${got}${total ? `/${total}` : ''} games for ${acctText}. Open Dashboard to view!`
-          : `Saved ${got} games (${this.stopRequested ? 'Stopped' : 'Partial'}). Tap Start anytime to resume.`,
-        complete ? 1 : null,
-        acctText,
-      );
+      finalMessage = complete
+        ? `Done! Captured ${got}${total ? `/${total}` : ''} games for ${acctText}. Open Dashboard to view!`
+        : `Saved ${got} games (${this.stopRequested ? 'Stopped' : 'Partial'}). Tap Start anytime to resume.`;
+      await this.publishStatus(finalMessage, complete ? 1 : null, acctText);
     } catch (err) {
       await this.publishStatus(`Error: ${err instanceof Error ? err.message : String(err)}`, null, acctText);
     } finally {
       this.running = false;
       this.paused = false;
       await this.wakeLock.release();
+      const prev = await storageGet<LiveScanStatus | null>(STORAGE_KEYS.scanStatus, null);
       await storageSet(STORAGE_KEYS.scanStatus, {
         kind: 'idle',
         running: false,
         paused: false,
-        message: 'Idle',
-        progress: null,
+        message: prev?.message ?? 'Idle',
+        progress: prev?.progress === 1 ? 1 : null,
         accountLabel: acctText,
         updatedAt: Date.now(),
       } satisfies LiveScanStatus);

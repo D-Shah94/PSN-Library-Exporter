@@ -98,10 +98,12 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
 
   const refreshBanner = async () => {
     const id = readOwnIdentity();
-    if (id.account) {
-      await rememberIdentity(id);
-      hud.setIdentity(acctLabel(id.region, id.account));
+    if (id.region || id.account) {
+      if (id.account) await rememberIdentity(id);
+      hud.setIdentity(acctLabel(id.region, id.account) || id.region);
       const scans = await storageGet<Record<string, StoredScanSummary>>(STORAGE_KEYS.scans, {});
+      const libScan = scans[`lib|${id.region}|${id.account}|recently-purchased`];
+      hud.setButtonLabel('quick', libScan && libScan.rows > 0 ? '⚡ Quick Sync' : '▶ Start First Scan');
       const tx = scans[`tx|${id.region}|${id.account}|`];
       hud.setSub(
         tx

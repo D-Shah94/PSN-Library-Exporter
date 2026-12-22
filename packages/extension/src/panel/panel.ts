@@ -1,0 +1,146 @@
+import {
+  extApi,
+  STORAGE_KEYS,
+  storageGet,
+  type LiveScanStatus,
+  type PanelToContentMessage,
+} from '../shared/browserApi.js';
+
+async function sendToActiveTab(msg: PanelToContentMessage): Promise<{ ok: boolean; response?: unknown }> {
+  try {
+    const [tab] = await extApi.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.id) return { ok: false };
+    const response = await extApi.tabs.sendMessage(tab.id, msg);
+    return { ok: true, response };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function refreshSummary(): Promise<void> {
+  const libMap = await storageGet<Record<string, unknown>>(STORAGE_KEYS.lib, {});
+  const txMap = await storageGet<Record<string, unknown>>(STORAGE_KEYS.tx, {});
+  const trophies = await storageGet<unknown[]>(STORAGE_KEYS.trophies, []);
+  const status = await storageGet<LiveScanStatus | null>(STORAGE_KEYS.scanStatus, null);
+
+  const summaryEl = document.getElementById('summary-line');
+  if (summaryEl) {
+    const libN = Object.keys(libMap).length;
+    const txN = Object.keys(txMap).length;
+    const trN = Array.isArray(trophies) ? trophies.length : 0;
+    summaryEl.textContent = `${libN} library titles · ${txN} orders${trN ? ` · ${trN} trophy lists` : ''} stored locally.`;
+  }
+
+  const liveBox = document.getElementById('live-box');
+  const liveTitle = document.getElementById('live-title');
+  const liveMsg = document.getElementById('live-msg');
+  const liveBar = document.getElementById('live-bar');
+
+  if (liveBox && status?.running) {
+    liveBox.hidden = false;
+    if (liveTitle) {
+      liveTitle.textContent = status.accountLabel
+        ? `Scanning ${status.accountLabel}`
+        : 'Scanning PlayStation…';
+    }
+    if (liveMsg) liveMsg.textContent = status.message;
+    if (liveBar) {
+      liveBar.style.width =
+        status.progress !== null ? `${Math.round(status.progress * 100)}%` : '30%';
+    }
+  } else if (liveBox) {
+    liveBox.hidden = true;
+  }
+}
+
+function setExtraMsg(text: string) {
+  const el = document.getElementById('extra-msg');
+  if (el) el.textContent = text;
+}
+
+document.getElementById('btn-open-lib')?.addEventListener('click', async () => {
+  await extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_LIBRARY' });
+});
+
+document.getElementById('btn-lib-quick')?.addEventListener('click', async () => {
+  const res = await sendToActiveTab({ type: 'PSNLX_START_LIB', quick: true });
+  if (!res.ok) {
+    await extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_LIBRARY' });
+    setExtraMsg('Opened PlayStation Purchased Library — tap Quick Sync again once tiles load.');
+  }
+});
+
+document.getElementById('btn-lib-full')?.addEventListener('click', async () => {
+  const res = await sendToActiveTab({ type: 'PSNLX_START_LIB', quick: false });
+  if (!res.ok) {
+    await extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_LIBRARY' });
+    setExtraMsg('Opened PlayStation Purchased Library — tap Full Scan again once tiles load.');
+  }
+});
+
+document.getElementById('btn-tx-quick')?.addEventListener('click', async () => {
+  const res = await sendToActiveTab({ type: 'PSNLX_START_TX', quick: true, expandPaid: true });
+  if (!res.ok) {
+    setExtraMsg('Open your PlayStation Profile Menu → Order History first so the Orders drawer is visible.');
+  }
+});
+
+document.getElementById('btn-tx-full')?.addEventListener('click', async () => {
+  const res = await sendToActiveTab({ type: 'PSNLX_START_TX', quick: false, expandPaid: true });
+  if (!res.ok) {
+    setExtraMsg('Open your PlayStation Profile Menu → Order History first so the Orders drawer is visible.');
+  }
+});
+
+document.getElementById('btn-pause')?.addEventListener('click', async () => {
+  await sendToActiveTab({ type: 'PSNLX_PAUSE_TOGGLE' });
+});
+
+document.getElementById('btn-stop')?.addEventListener('click', async () => {
+  await sendToActiveTab({ type: 'PSNLX_STOP' });
+});
+
+document.getElementById('btn-open-dash')?.addEventListener('click', async () => {
+  await extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_DASHBOARD' });
+});
+
+// Called synchronously in the click user gesture (never after an await!)
+document.getElementById('btn-enable-psnp')?.addEventListener('click', () => {
+  if (!extApi.permissions?.request) {
+    setExtraMsg('Optional host permissions are not supported in this browser.');
+    return;
+  }
+  void (async () => {
+    try {
+      const granted = await extApi.permissions.request({
+        permissions: ['scripting'],
+        origins: ['https://psnprofiles.com/*'],
+      });
+      if (granted) {
+        await extApi.runtime.sendMessage({ type: 'PSNLX_REGISTER_PSNP_SCRIPT' });
+        setExtraMsg('Enabled! Visit your public psnprofiles.com profile page and tap Sync Trophies.');
+      } else {
+        setExtraMsg('Permission not granted — you can still drag-and-drop a saved PSNProfiles HTML file in the Dashboard.');
+      }
+    } catch (err) {
+      setExtraMsg(`Could not request permission: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  })();
+});
+
+document.getElementById('btn-diag')?.addEventListener('click', async () => {
+  const res = await sendToActiveTab({ type: 'PSNLX_DIAGNOSTIC' });
+  const diag = (res.response as { diagnostic?: string } | undefined)?.diagnostic;
+  if (!diag) {
+    setExtraMsg('Switch to a PlayStation Library or Order History tab to copy a layout diagnostic.');
+    return;
+  }
+  await navigator.clipboard.writeText(diag);
+  setExtraMsg('Copied PII-free DOM layout diagnostic to clipboard.');
+});
+
+extApi.storage.onChanged.addListener((_changes, area) => {
+  if (area === 'local') void refreshSummary();
+});
+
+void refreshSummary();

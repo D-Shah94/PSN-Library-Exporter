@@ -1,0 +1,235 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildWorkbookBuffer,
+  chooseIgdbCandidate,
+  createEmptyWorkspace,
+  detectCsvKind,
+  importPreviousWorkbook,
+  mergeLibraryScan,
+  mergeTransactions,
+  parseOrderDetails,
+  parsePsnpHtml,
+  reconcileWorkspace,
+} from '../src/index.js';
+
+describe('reconcile, parsers & workbook round-trip', () => {
+  it('detects igdb_overrides.csv as an override file rather than a scan', () => {
+    expect(detectCsvKind('igdb_overrides.csv', 'Name;IgdbID\nResident Evil 4;20065')).toBe('override');
+    expect(detectCsvKind('psn-library_UK_2026.csv', 'Name,Platform,TitleID\nHades,PS5,PPSA01')).toBe('library');
+    expect(detectCsvKind('psn-transactions_UK_2026.csv', 'Date,Name,Amount,OrderID\n01/01/2026,Hades,£19.99,123')).toBe('transactions');
+  });
+
+  it('parses itemized order details including list-price discount pro-rating', () => {
+    const exact = 'Payment Method | Charge wallet | £30.00 | DETAILS | Hades | £10.00 | Returnal | £20.00 | Total | £30.00';
+    expect(parseOrderDetails(exact, 30)).toEqual([
+      ['Hades', 10],
+      ['Returnal', 20],
+    ]);
+
+    const discounted = 'DETAILS | Game A | £20.00 | Game B | £20.00 | Discount | £10.00 | Total | £30.00';
+    expect(parseOrderDetails(discounted, 30)).toEqual([
+      ['Game A', 15],
+      ['Game B', 15],
+    ]);
+  });
+
+  it('reconciles multi-region library, basket splits, collections, collisions, wallet, and trophies', async () => {
+    const ws = createEmptyWorkspace();
+    ws.baseCurrency = 'GBP';
+    ws.fxCache.rates['TRY|GBP|2026-01-15'] = 0.02;
+
+    mergeLibraryScan(
+      ws,
+      [
+        {
+          name: 'Hades',
+          platform: 'PS4/PS5',
+          titleId: 'PPSA03355',
+          productId: 'EP2125-PPSA03355',
+          conceptId: '10002648',
+          subscription: 'NONE',
+          storeUrl: 'https://store.playstation.com/en-gb/product/EP2125-PPSA03355',
+          image: 'https://image.api.playstation.com/hades.png',
+          region: 'UK',
+          account: 'GamerOne',
+          locale: 'en-gb',
+          tab: 'recently-purchased',
+          reportedTotal: '5',
+          scannedAt: '2026-11-20T10:00:00Z',
+        },
+        {
+          name: 'Hades',
+          platform: 'PS5',
+          titleId: 'PPSA03355',
+          productId: 'EP2125-PPSA03355',
+          conceptId: '10002648',
+          subscription: 'NONE',
+          storeUrl: 'https://store.playstation.com/en-tr/product/EP2125-PPSA03355',
+          image: '',
+          region: 'TR',
+          account: 'GamerTR',
+          locale: 'en-tr',
+          tab: 'recently-purchased',
+          reportedTotal: '2',
+          scannedAt: '2026-11-20T10:00:00Z',
+        },
+        {
+          name: 'Yakuza 3',
+          platform: 'PS4',
+          titleId: 'CUSA15325',
+          productId: 'EP0177-CUSA15325',
+          conceptId: '1',
+          subscription: 'NONE',
+          storeUrl: '',
+          image: '',
+          region: 'UK',
+          account: 'GamerOne',
+          locale: 'en-gb',
+          tab: 'recently-purchased',
+          reportedTotal: '5',
+          scannedAt: '2026-11-20T10:00:00Z',
+        },
+        {
+          name: 'Yakuza 4',
+          platform: 'PS4',
+          titleId: 'CUSA15326',
+          productId: 'EP0177-CUSA15326',
+          conceptId: '2',
+          subscription: 'NONE',
+          storeUrl: '',
+          image: '',
+          region: 'UK',
+          account: 'GamerOne',
+          locale: 'en-gb',
+          tab: 'recently-purchased',
+          reportedTotal: '5',
+          scannedAt: '2026-11-20T10:00:00Z',
+        },
+        // Remake collision test: same name, title numbers > 15,000 apart
+        {
+          name: 'Resident Evil 4',
+          platform: 'PS4',
+          titleId: 'CUSA04885',
+          productId: 'EP0102-CUSA04885',
+          conceptId: '3',
+          subscription: 'NONE',
+          storeUrl: '',
+          image: '',
+          region: 'UK',
+          account: 'GamerOne',
+          locale: 'en-gb',
+          tab: 'recently-purchased',
+          reportedTotal: '5',
+          scannedAt: '2026-11-20T10:00:00Z',
+        },
+        {
+          name: 'Resident Evil 4',
+          platform: 'PS4',
+          titleId: 'CUSA33388',
+          productId: 'EP0102-CUSA33388',
+          conceptId: '4',
+          subscription: 'NONE',
+          storeUrl: '',
+          image: '',
+          region: 'TR',
+          account: 'GamerTR',
+          locale: 'en-tr',
+          tab: 'recently-purchased',
+          reportedTotal: '2',
+          scannedAt: '2026-11-20T10:00:00Z',
+        },
+      ],
+      'test-scan.csv',
+    );
+
+    mergeTransactions(ws, [
+      {
+        dateRaw: '10/01/2026',
+        name: 'Wallet Funding',
+        amountRaw: '£50.00',
+        orderId: '1001',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerOne',
+        details: '',
+      },
+      {
+        dateRaw: '15/01/2026',
+        name: 'Hades',
+        amountRaw: '500,00 TL',
+        orderId: '1002',
+        locale: 'en-tr',
+        region: 'TR',
+        account: 'GamerTR',
+        details: 'Payment Method | Charge wallet | 500,00 TL | DETAILS | Hades | 500,00 TL | Total | 500,00 TL',
+      },
+      {
+        dateRaw: '16/01/2026',
+        name: 'Yakuza Remastered Collection',
+        amountRaw: '£15.00',
+        orderId: '1003',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerOne',
+        details: 'Payment Method | Charge wallet | £15.00 | DETAILS | Yakuza Remastered Collection | £15.00 | Total | £15.00',
+      },
+    ]);
+
+    ws.trophies = parsePsnpHtml(`
+      <table id="gamesTable">
+        <tr>
+          <td><a class="title">Hades</a></td>
+          <td><div class="progress-bar"><span>100%</span></div></td>
+          <td><img class="platinum-18 earned" /></td>
+        </tr>
+      </table>
+    `);
+
+    const result = reconcileWorkspace(ws);
+    const hades = result.library.find((g) => g.name === 'Hades')!;
+    expect(hades).toBeDefined();
+    expect(hades.platforms).toBe('PS4 + PS5'); // verifies '/' split bug fix!
+    expect(hades.access).toBe('Purchased');
+    expect(hades.pricePaidBase).toBe(10); // 500 TRY * 0.02
+    expect(hades.trophyPct).toBe(100);
+    expect(hades.platinum).toBe(true);
+    expect(hades.completed).toBe(true);
+
+    // Collection split check: Yakuza Remastered Collection (£15 / 3 components = £5 each)
+    const y3 = result.library.find((g) => g.name === 'Yakuza 3')!;
+    expect(y3.pricePaidBase).toBe(5);
+    expect(y3.priceBasis).toBe('Collection split');
+
+    // Collision detection check
+    expect(result.matchReview.some((r) => r.kind === 'collision' && r.libraryGame === 'Resident Evil 4')).toBe(true);
+
+    // Wallet reconciliation check (UK: £50 top-up - £15 spend = £35)
+    const ukWallet = result.walletSummaries.find((w) => w.wallet === 'UK · GamerOne')!;
+    expect(ukWallet.calculatedBalance).toBe(35);
+
+    // Workbook export + re-import round-trip (Universal offline Excel mode!)
+    ws.userMeta['hades'] = { status: 'Finished', priority: 'High', rating: 9.5, notes: 'Masterpiece' };
+    const reconciledWithMeta = reconcileWorkspace(ws);
+    const xlsxBuf = await buildWorkbookBuffer(ws, reconciledWithMeta, { mode: 'universal' });
+    expect(xlsxBuf.byteLength).toBeGreaterThan(5000);
+
+    const reimported = await importPreviousWorkbook(xlsxBuf);
+    expect(reimported.baseCurrency).toBe('GBP');
+    expect(reimported.userMeta['hades']?.status).toBe('Finished');
+    expect(reimported.userMeta['hades']?.rating).toBe(9.5);
+    expect(reimported.userMeta['hades']?.notes).toBe('Masterpiece');
+  });
+
+  it('scores IGDB candidates using title similarity, platform overlap, and year hints', () => {
+    const cands = [
+      { id: 100, name: 'Resident Evil 4', game_type: 0, first_release_date: Date.UTC(2005, 0, 11) / 1000, platforms: [48] },
+      { id: 200, name: 'Resident Evil 4', game_type: 8, first_release_date: Date.UTC(2023, 2, 24) / 1000, platforms: [48, 167] },
+    ];
+    const withHint = chooseIgdbCandidate(cands, 'Resident Evil 4 (2005)', 'PS4');
+    expect(withHint.best?.id).toBe(100);
+    expect(withHint.label).toBe('OK');
+
+    const withoutHint = chooseIgdbCandidate(cands, 'Resident Evil 4', 'PS4');
+    expect(withoutHint.label).toBe('Check');
+  });
+});

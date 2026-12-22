@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>PSNLX — PlayStation Library Exporter</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <header class="head">
+        <img src="./icons/icon-48.png" alt="PSNLX" width="32" height="32" />
+        <div>
+          <h1>PSNLX Exporter</h1>
+          <p class="muted">Zero passwords · 100% local</p>
+        </div>
+      </header>
+
+      <section class="status-card" id="live-box" hidden>
+        <div class="status-label" id="live-title">Scanning…</div>
+        <div class="progress-bar"><div class="progress-fill" id="live-bar"></div></div>
+        <div class="muted small" id="live-msg"></div>
+        <div class="row">
+          <button type="button" class="btn btn-sm" id="btn-pause">⏸ Pause</button>
+          <button type="button" class="btn btn-sm btn-danger" id="btn-stop">⏹ Stop</button>
+        </div>
+      </section>
+
+      <section class="step-card">
+        <div class="step-num">Step 1</div>
+        <h2>Capture Your Game Library</h2>
+        <p class="muted small">Opens PlayStation Purchased Library in your browser and scans your owned titles.</p>
+        <div class="row">
+          <button type="button" class="btn btn-primary" id="btn-open-lib">Open Purchased Library</button>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <button type="button" class="btn btn-sm" id="btn-lib-quick">⚡ Quick Sync (New)</button>
+          <button type="button" class="btn btn-sm" id="btn-lib-full">▶ Full Scan</button>
+        </div>
+      </section>
+
+      <section class="step-card">
+        <div class="step-num">Step 2</div>
+        <h2>Capture Purchase History</h2>
+        <p class="muted small">On PlayStation.com, open your <strong>Profile Menu → Order History</strong>, then start scanning for exact prices & wallet totals.</p>
+        <div class="row">
+          <button type="button" class="btn btn-sm" id="btn-tx-quick">⚡ Quick Sync Orders</button>
+          <button type="button" class="btn btn-sm" id="btn-tx-full">▶ Full History</button>
+        </div>
+      </section>
+
+      <section class="step-card highlight">
+        <div class="step-num">Step 3</div>
+        <h2>Explore & Export</h2>
+        <p class="muted small" id="summary-line">0 games · 0 orders captured so far.</p>
+        <button type="button" class="btn btn-primary full" id="btn-open-dash">📊 Open Interactive Dashboard & Excel Export</button>
+      </section>
+
+      <details class="extras">
+        <summary>Optional: Trophies & Diagnostics</summary>
+        <div class="extras-body">
+          <button type="button" class="btn btn-sm full" id="btn-enable-psnp">🏆 Enable 1-Click PSNProfiles Trophy Sync</button>
+          <button type="button" class="btn btn-sm full" id="btn-diag">🩺 Copy Safe Layout Diagnostic (No PII)</button>
+          <p class="muted tiny" id="extra-msg"></p>
+        </div>
+      </details>
+
+      <footer class="foot muted tiny">
+        Unofficial tool — not affiliated with Sony Interactive Entertainment. All data stays on your device.
+      </footer>
+    </main>
+    <script type="module" src="./panel.js"></script>
+  </body>
+</html>

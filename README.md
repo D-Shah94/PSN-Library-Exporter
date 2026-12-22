@@ -1,97 +1,98 @@
-# PSN Library Exporter
+# PSNLX — PlayStation Library Exporter
 
-A local-first, two-stage ETL pipeline that exports your PlayStation Store library and transaction history straight from the browser—without credentials, NPSSO tokens, or unofficial Sony API calls—and reconciles everything across multiple PSN accounts and regions into a formatted Excel workbook.
+A **zero-password, 100% local** browser extension and interactive web app that turns your PlayStation Store library and purchase history across any number of regional accounts into a clean backlog tracker, spending analyzer, and formatted Excel workbook — **no Python, no terminal, no Tampermonkey, and no Sony tokens required**.
 
-> **Status:** Active work in progress (Userscript `v8.6.0`, Builder `v8`). Usable end-to-end today.
+- **Live Web App & Mobile PWA:** [https://d-shah94.github.io/PSN-Library-Exporter/](https://d-shah94.github.io/PSN-Library-Exporter/) *(try it instantly with the built-in Sample Library or drag-and-drop CSV / Excel / PSNProfiles files)*
+- **Extension Downloads (Chrome/Edge `.zip` & Firefox Desktop/Android `.xpi`):** [GitHub Releases](https://github.com/D-Shah94/PSN-Library-Exporter/releases)
+- **Supported Platforms:** **Chrome / Edge / Brave (Desktop)**, **Firefox Desktop**, **Firefox for Android**, and any mobile/desktop browser via the installable **PWA**.
 
 ---
 
-## Architecture
+## How It Works (For Everyone — 3 Simple Steps)
 
-```text
-+--------------------------------------------+    +----------------------------------------------+
-|  Browser (Tampermonkey: PSNLX-8.6.0)       |    |  Local Python ETL Pipeline                   |
-|                                            |    |                                              |
-|  library.playstation.com                   |    |  build_spreadsheet.py                        |
-|   └─ Checkpoint-resumable page scraper     |    |   ├─ Schema normalisation & PII redaction    |
-|                                            |    |   ├─ Ambiguity-guarded entity resolution     |
-|  checkout.playstation.com (Order History)  |    |   │   (exact -> loose -> weak + collisions)  |
-|   └─ Infinite-scroll + paid-order expander |    |   ├─ Basket/collection splitting & wallet    |
-|                                            |    |   │   ledger reconciliation                  |
-|  Cross-origin sync (GM_* / postMessage)    |    |   ├─ Optional PSNProfiles HTML trophy parser |
-|  Regex PII redaction (email + card digits) |    |   └─ Optional IGDB enrichment (igdb_enrich)  |
-+----------------------+---------------------+    +----------------------+-----------------------+
-                       |                                                 |
-                       v                                                 v
-         psn-library_*.csv / psn-transactions_*.csv      PlayStation-Game-Collection_YYYY-MM-DD.xlsx
-                                                         (Summary, Library, Transactions, FX,
-                                                          Wallet, Editions, Match/IGDB Review, Scans)
-```
+1. **Install the Extension** (Chrome, Edge, Firefox Desktop, or **Firefox for Android**):
+   - Download the latest extension package from [GitHub Releases](https://github.com/D-Shah94/PSN-Library-Exporter/releases) (or install from the browser store once published).
+   - Or open the [PSNLX Web App](https://d-shah94.github.io/PSN-Library-Exporter/) directly in any desktop or mobile browser to browse a portable backup, import CSV/Excel files, or try the sample library.
+2. **Capture Your PlayStation Library & Orders**:
+   - Sign in to PlayStation.com in your normal browser.
+   - Click the **PSNLX** icon → **Open Purchased Library** → **⚡ Quick Sync** (or **▶ Full Scan** on first run).
+   - Open **Profile Menu → Order History** and tap **⚡ Quick Sync Orders** (or **▶ Full History**) to attach exact itemized prices and wallet balances.
+   - Future refreshes use **Incremental Quick Sync** and finish in seconds.
+3. **Explore & Export**:
+   - Tap **📊 Open Interactive Dashboard** to search/filter games, track backlog status & ratings, view spend charts, verify wallet balances, and resolve duplicates/bundles visually with 1 click.
+   - Tap **⬇ Download Excel Workbook (`.xlsx`)** for a formatted spreadsheet with historical ECB currency conversion that works offline in **Microsoft Excel, Apple Numbers, LibreOffice, and Google Sheets** — or choose **Google Sheets Live Formulas** (`GOOGLEFINANCE` + `=IMAGE()`).
+
+---
+
+## Testing on Firefox for Android (Right Now, No Laptop Required)
+
+### Option A — Instant Web App / PWA (Regular Firefox for Android)
+1. Open [https://d-shah94.github.io/PSN-Library-Exporter/](https://d-shah94.github.io/PSN-Library-Exporter/) in Firefox on your Android phone.
+2. Tap **✨ Try with Sample Library** (or import your existing CSV / `.xlsx` / `.psnlx.json` files).
+3. Tap the Firefox **⋮** menu → **Install** (Add to Home screen) to use it like a native app.
+
+### Option B — Full PlayStation Extension on Android (Before AMO Store Submission)
+Standard Firefox for Android (Release) only allows Mozilla-signed `.xpi` files. To test the unsigned pre-release `.xpi` directly on your phone today without a PC:
+1. Install **Firefox Nightly for Developers** from the Google Play Store.
+2. On your phone, download `psnlx-firefox-v9.0.0.xpi` from the latest [GitHub Release](https://github.com/D-Shah94/PSN-Library-Exporter/releases).
+3. In Firefox Nightly, navigate to `about:config`, search for `xpinstall.signatures.required`, and toggle it to **`false`**.
+4. Open **Settings → About Firefox Nightly** and tap the **Firefox logo 5 times** to unlock the Debug menu.
+5. Go back to **Settings** → tap **Install extension from file** → pick `psnlx-firefox-v9.0.0.xpi` → tap **Add**.
+6. Visit `https://library.playstation.com/recently-purchased`, sign in, and use the bottom-sheet HUD or tap **Extensions → PSNLX**.
+
+*(Once signed on Firefox Add-ons / AMO—either public or self-distributed unlisted—the signed `.xpi` installs directly on regular Firefox for Android too.)*
 
 ---
 
 ## Privacy by Design
 
-- **No credentials or tokens:** Never reads cookies, passwords, or NPSSO tokens.
-- **Minimal identity capture:** Reads only your public PSN `onlineId` and `country` from the page's own session object; emails, real names, and internal account IDs are ignored.
-- **Double-pass PII redaction:** Email addresses and masked card digits are stripped from expanded order text in the browser (`PSNLX-8.6.0.user.js`) and stripped again by `build_spreadsheet.py` before writing to Excel.
-- **Keep exports private:** Generated `.csv`, `.xlsx`, `.html`, and `igdb_cache.json` files are ignored via `.gitignore`.
+- **Zero credentials or tokens:** Never touches passwords, cookies, or NPSSO tokens.
+- **Minimal identity capture:** Keeps only your public PSN Online ID and store region; emails, real names, and internal account IDs are ignored.
+- **Double-pass PII redaction:** Email addresses and masked payment card digits are stripped before data is saved locally and stripped again before Excel export.
+- **100% local storage:** Your collection lives in your browser's local storage (`IndexedDB` / extension storage). Nothing is sent to any developer server.
+- See [PRIVACY.md](PRIVACY.md) for the full plain-English policy.
 
 ---
 
-## Usage
+## Monorepo Architecture (Single TypeScript Engine)
 
-### 1. Export Data From PlayStation (Per Account)
-Install `PSNLX-8.6.0.user.js` in Tampermonkey, sign in to PlayStation in your browser, and:
-1. Open **PlayStation Library → Purchased** (`library.playstation.com/recently-purchased`), press **▶ Start**, then click **⬇ Games**. Stopped scans resume from their last checkpoint automatically.
-2. Open **Profile Menu → Order History**, press **▶ Start** in the Transactions Exporter panel (loads full history and expands paid orders for itemised prices), then click **⬇ Transactions** (or download from the Library panel).
-3. Repeat for any additional regional PSN accounts.
-
-### 2. Build the Workbook
-```bash
-pip install pandas openpyxl
-# Optional (only if parsing saved PSNProfiles HTML pages):
-pip install beautifulsoup4
+```text
+packages/
+├── core/        @psnlx/core        Single TypeScript ETL, ambiguity-guarded entity resolution,
+│                                   built-in bundle catalog, ECB FX cache, IGDB matcher,
+│                                   ExcelJS workbook builder/importer, IndexedDB storage
+├── web/         @psnlx/web         Interactive Dashboard & installable offline PWA
+├── extension/   @psnlx/extension   Unified Manifest V3 extension for Chrome/Edge, Firefox Desktop,
+│                                   and Firefox for Android (embeds @psnlx/web as dashboard/)
+└── igdb-proxy/  @psnlx/igdb-proxy  Deployable free-tier Cloudflare Worker for zero-config IGDB ratings
 ```
 
-Place your exported CSVs (and optional previous `.xlsx` workbook to preserve personal status/ratings/notes) in the project folder and run:
-
-```bash
-python build_spreadsheet.py
-```
-
-#### Useful Flags
-| Flag | Purpose |
-| :--- | :--- |
-| `--base GBP` | Set base currency for totals (`GBP`, `USD`, `EUR`, `TRY`, etc.; remembered in the workbook). |
-| `--psnp-html file.html` | Attach trophy progress and platinum status from a saved PSNProfiles HTML page (repeatable). |
-| `--igdb` | Enrich games with critic/user ratings, game type, and release year via IGDB API (cached 45 days in `igdb_cache.json`). |
-| `--fresh` | Ignore any previous workbook and build from raw CSVs only. |
-| `--partial` | Merge a partial library scan without marking unseen titles as `Missing`. |
-| `--pick` | Select input CSVs / previous `.xlsx` via a file picker dialog. |
-
-#### Optional IGDB Enrichment
-Requires free Twitch developer credentials supplied strictly via environment variables:
-```powershell
-$env:TWITCH_CLIENT_ID="your-client-id"
-$env:TWITCH_CLIENT_SECRET="your-client-secret"
-python build_spreadsheet.py --igdb
-```
-Subsequent builds reuse `igdb_cache.json` automatically offline without needing `--igdb` or credentials.
-
-#### Optional Override Files (Semicolon/Tab/Comma-Delimited)
-- `aliases.csv` (`Region;Name;DisplayName`) — Split or rename titles sharing a name (e.g. original vs. remake).
-- `collections.csv` (`Collection;Component 1;Component 2;...`) — Map multi-game bundles to individual library entries.
-- `trophy_aliases.csv` (`TrophyName;LibraryGame`) — Map standalone trilogy trophy lists to a single library title.
-- `type_overrides.csv` (`Name;Type`) — Override auto-detected item types (`Game`, `Demo`, `App`, `Add-on`, etc.).
-- `igdb_overrides.csv` (`Name;IgdbID` or `Region;Name;IgdbID`) — Pin a specific IGDB ID for ambiguous titles.
+> *Note: The legacy v8 Python (`build_spreadsheet.py`, `igdb_enrich.py`) and Tampermonkey (`PSNLX-8.6.0.user.js`) files were retired in favor of this single TypeScript engine. They remain accessible anytime in git history (`git show feb59e9`).*
 
 ---
 
-## Trade-Offs & Design Decisions
+## Developer Quick Start
 
-- **DOM scraping over Sony's internal GraphQL/NPSSO APIs:** Using a browser userscript against pages the user already opened avoids handling authentication tokens, reduces account-ban risk, and stays resilient to auth-flow changes—at the cost of slower paginated capture and reliance on front-end DOM selectors.
-- **Ambiguity-guarded matching over greedy fuzzy joins:** Transaction lines and trophy lists only attach to a library title when a key (`exact` → `loose` → `weak`) resolves to **one** candidate (after regional filtering). Collisions (e.g. same-name remakes with widely separated `CUSA`/`PPSA` title numbers) and uncertain matches are routed to a dedicated **`Match review`** sheet rather than silently corrupting spend or completion data.
-- **Live Excel/Sheets formulas (`GOOGLEFINANCE`, `SUMIFS`, `MINIFS`) over static values:** Writing dynamic formulas keeps historical multi-currency conversion, spend breakdowns, and wallet running balances transparent and auditable inside the workbook, trading offline instant FX values for zero third-party FX API dependencies.
-- **Stateful incremental rebuilds:** Passing the prior workbook preserves manual columns (`Status`, `Priority`, `Rating`, `Notes`) and scan/change history across re-exports without requiring a separate database.
+Requires **Node.js 22+** and **pnpm**:
 
+```bash
+pnpm install
+pnpm test          # Run unit & round-trip workbook tests (@psnlx/core + @psnlx/igdb-proxy)
+pnpm build         # Build core, web PWA, Chrome MV3, Firefox Desktop/Android MV3, and proxy
+pnpm package:ext   # Output store-ready archives in release/ (Chrome .zip + Firefox .xpi)
+```
+
+### Run the Web Dashboard Locally
+```bash
+pnpm dev:web
+```
+
+### Load the Extension Locally on Desktop
+- **Chrome / Edge:** Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `packages/extension/dist/chrome`.
+- **Firefox Desktop:** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `packages/extension/dist/firefox/manifest.json`.
+
+### Automated Deployments & Store Publishing
+- **Web Dashboard PWA (GitHub Pages):** Deployed automatically via `.github/workflows/deploy-web.yml` on push to `main`.
+- **Zero-Config IGDB Ratings Proxy (Cloudflare Workers):** See [packages/igdb-proxy/README.md](packages/igdb-proxy/README.md) or add `CLOUDFLARE_API_TOKEN`, `TWITCH_CLIENT_ID`, and `TWITCH_CLIENT_SECRET` to GitHub Actions Secrets for automatic deploys via `.github/workflows/deploy-igdb-proxy.yml`.
+- **Extension Release Archives:** Tagging `v*` triggers `.github/workflows/release-extension.yml` to build and attach Chrome `.zip` and Firefox `.xpi` files to the GitHub Release.
+- **Store Listing & Submission Checklist:** See [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md).

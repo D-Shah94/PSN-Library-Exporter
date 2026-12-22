@@ -1,0 +1,7 @@
+name = "psnlx-igdb-proxy"
+main = "src/worker.ts"
+compatibility_date = "2025-01-15"
+
+# Secrets (set once via `npx wrangler secret put TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`):
+# - TWITCH_CLIENT_ID
+# - TWITCH_CLIENT_SECRET

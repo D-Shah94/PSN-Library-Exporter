@@ -1,0 +1,68 @@
+{
+  "manifest_version": 3,
+  "name": "PSNLX — Unofficial PlayStation Library Exporter",
+  "version": "9.0.0",
+  "description": "Export your PlayStation game library and purchase history privately on Firefox Desktop & Android into an interactive dashboard and Excel workbook.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "psnlx@d-shah94.github.io",
+      "strict_min_version": "121.0"
+    },
+    "gecko_android": {
+      "strict_min_version": "121.0"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "panel.html",
+    "default_title": "Open PSNLX Library Exporter",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "sidebar_action": {
+    "default_panel": "panel.html",
+    "default_title": "PSNLX Exporter",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://library.playstation.com/*",
+    "https://checkout.playstation.com/*"
+  ],
+  "optional_permissions": [
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "https://psnprofiles.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://library.playstation.com/*",
+        "https://checkout.playstation.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

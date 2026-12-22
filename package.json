@@ -1,0 +1,24 @@
+{
+  "name": "psn-library-exporter",
+  "version": "9.0.0",
+  "private": true,
+  "description": "Local-first, privacy-preserving PlayStation library & transaction exporter — Cross-browser extension (Chrome, Firefox Desktop & Android) + interactive dashboard PWA",
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @psnlx/web dev",
+    "build": "pnpm --filter @psnlx/core build && pnpm --filter @psnlx/web build && pnpm --filter @psnlx/extension build && pnpm --filter @psnlx/igdb-proxy build",
+    "build:core": "pnpm --filter @psnlx/core build",
+    "build:web": "pnpm --filter @psnlx/web build",
+    "build:ext": "pnpm --filter @psnlx/extension build",
+    "build:proxy": "pnpm --filter @psnlx/igdb-proxy build",
+    "package:ext": "pnpm --filter @psnlx/extension package",
+    "test": "pnpm --filter @psnlx/core test && pnpm --filter @psnlx/igdb-proxy test",
+    "typecheck": "pnpm -r typecheck",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

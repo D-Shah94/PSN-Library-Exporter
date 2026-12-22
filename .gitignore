@@ -1,13 +1,26 @@
+# User exports & personal data (keep private!)
 *.csv
 *.xlsx
 *.xlsm
 *.html
 *.htm
+!packages/**/index.html
+!packages/**/panel.html
+!packages/**/dashboard.html
 igdb_cache.json
 unmatched_trophies.txt
 .env
+.env.*
+.dev.vars
+
+# Build outputs & dependencies
+node_modules/
+dist/
+release/
+.wrangler/
 .venv/
 __pycache__/
 *.pyc
-# Uncomment if you add dummy sample CSVs later:
-# !sample/*.csv
+*.zip
+*.xpi
+.DS_Store

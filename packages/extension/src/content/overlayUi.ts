@@ -16,6 +16,7 @@ export interface HudButtonSpec {
 
 export interface OverlayHud {
   setIdentity(text: string): void;
+  setRegion(region: string, note?: string): void;
   setStatus(text: string): void;
   setSub(text: string): void;
   setProgress(fraction: number | null): void;
@@ -30,6 +31,10 @@ export function createOverlayHud(options: {
   buttons: HudButtonSpec[];
   startCollapsedOnMobile?: boolean;
   onHeaderDashboard?: () => void;
+  regionPicker?: {
+    regions: readonly string[];
+    onChange: (region: string) => void;
+  };
 }): OverlayHud {
   const host = document.createElement('div');
   host.setAttribute('data-psnlx', '1');
@@ -137,7 +142,21 @@ export function createOverlayHud(options: {
       overflow-y: auto;
       overscroll-behavior: contain;
     }
-    .ident { font-weight: 700; color: #8ad0ff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ident-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .ident { font-weight: 700; color: #8ad0ff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; }
+    .region-sel {
+      background: #132a4f;
+      color: #f0f6ff;
+      border: 1px solid #3560a0;
+      border-radius: 6px;
+      padding: 3px 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      min-height: 28px;
+      cursor: pointer;
+      flex: none;
+    }
+    .region-note { font-size: 11px; color: #b7d2f7; display: none; margin-top: -4px; }
     .bar { display: none; height: 5px; background: #1e3860; border-radius: 999px; overflow: hidden; }
     .bar.show { display: block; }
     .bar-fill { height: 100%; width: 0%; background: #3898ff; transition: width 0.25s ease; }
@@ -180,6 +199,7 @@ export function createOverlayHud(options: {
       .hd { cursor: default; padding-top: 6px; }
       .btn, .icon-btn { min-height: 44px; font-size: 14px; }
       .icon-btn { min-width: 44px; }
+      .region-sel { min-height: 36px; font-size: 13px; padding: 4px 8px; }
     }
   `;
 
@@ -204,7 +224,17 @@ export function createOverlayHud(options: {
       </div>
     </div>
     <div class="bd">
-      <div class="ident" id="ident">Detecting account…</div>
+      <div class="ident-row">
+        <div class="ident" id="ident">Detecting account…</div>
+        ${
+          options.regionPicker
+            ? `<select class="region-sel" id="region-sel" aria-label="Store region" title="Change if this PSN account belongs to a different region">${options.regionPicker.regions
+                .map((r) => `<option value="${r}">${r}</option>`)
+                .join('')}</select>`
+            : ''
+        }
+      </div>
+      <div class="region-note" id="region-note"></div>
       <div class="bar" id="bar"><div class="bar-fill" id="bar-fill"></div></div>
       <div class="status" id="status">Ready.</div>
       <div class="sub" id="sub"></div>
@@ -332,14 +362,37 @@ export function createOverlayHud(options: {
   document.body.appendChild(host);
 
   const identEl = shadow.getElementById('ident')!;
+  const regionSel = shadow.getElementById('region-sel') as HTMLSelectElement | null;
+  const regionNoteEl = shadow.getElementById('region-note')!;
   const statusEl = shadow.getElementById('status')!;
   const subEl = shadow.getElementById('sub')!;
   const barEl = shadow.getElementById('bar')!;
   const barFillEl = shadow.getElementById('bar-fill')!;
 
+  if (regionSel && options.regionPicker) {
+    regionSel.addEventListener('change', () => {
+      options.regionPicker!.onChange(regionSel.value);
+    });
+  }
+
   return {
     setIdentity(text: string) {
       identEl.textContent = text;
+    },
+    setRegion(region: string, note?: string) {
+      if (regionSel && region) {
+        if (![...regionSel.options].some((o) => o.value === region)) {
+          const opt = document.createElement('option');
+          opt.value = region;
+          opt.textContent = region;
+          regionSel.appendChild(opt);
+        }
+        regionSel.value = region;
+      }
+      if (note !== undefined) {
+        regionNoteEl.textContent = note;
+        regionNoteEl.style.display = note ? 'block' : 'none';
+      }
     },
     setStatus(text: string) {
       lastStatus = text;

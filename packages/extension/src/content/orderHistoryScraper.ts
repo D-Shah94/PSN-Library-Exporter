@@ -40,15 +40,26 @@ function isVisible(el: Element): boolean {
   return rect.width > 0 || rect.height > 0;
 }
 
-async function resolveIdentity(): Promise<{ region: string; account: string }> {
+async function resolveIdentity(regionOverride?: string): Promise<{ region: string; account: string }> {
   const own = readOwnIdentity();
   const localeReg = regionFromLocale(document.documentElement.lang);
+  const overrides = await storageGet<Record<string, string>>(STORAGE_KEYS.regionOverrides, {});
+  const byReg = await storageGet<Record<string, AccountIdentity>>(STORAGE_KEYS.identByRegion, {});
+
+  if (regionOverride) {
+    const reg = normalizeRegion(regionOverride);
+    return { region: reg, account: own.account || byReg[reg]?.account || '' };
+  }
   if (own.account) {
-    return { region: normalizeRegion(own.region || localeReg), account: own.account };
+    const reg = normalizeRegion(
+      overrides[own.account] || (own.regionSource === 'account' ? own.region : '') || own.region || localeReg,
+    );
+    return { region: reg, account: own.account };
   }
   const shared = await storageGet<AccountIdentity | null>(STORAGE_KEYS.ident, null);
   if (shared?.account && Date.now() - Date.parse(shared.at) < 120 * 60 * 1000) {
-    return { region: normalizeRegion(shared.region || localeReg), account: shared.account };
+    const reg = normalizeRegion(overrides[shared.account] || shared.region || localeReg);
+    return { region: reg, account: shared.account };
   }
   return { region: normalizeRegion(localeReg), account: '' };
 }
@@ -109,7 +120,7 @@ export class OrderHistoryScraper {
     } satisfies LiveScanStatus);
   }
 
-  async run(options: { quick: boolean }): Promise<void> {
+  async run(options: { quick: boolean; regionOverride?: string }): Promise<void> {
     if (this.running) return;
     this.running = true;
     this.paused = false;
@@ -118,7 +129,7 @@ export class OrderHistoryScraper {
 
     let acctText = '';
     try {
-      const ctx = await resolveIdentity();
+      const ctx = await resolveIdentity(options.regionOverride);
       acctText = acctLabel(ctx.region, ctx.account);
       if (acctText) this.callbacks.onIdentity(acctText);
 
@@ -201,10 +212,11 @@ export class OrderHistoryScraper {
 
       await storageSet(STORAGE_KEYS.tx, stored);
       const scans = await storageGet<Record<string, StoredScanSummary>>(STORAGE_KEYS.scans, {});
-      scans[`tx|${ctx.region}|${ctx.account}|`] = {
+      const txScanKey = `tx|${ctx.region}|${ctx.account}|`;
+      scans[txScanKey] = {
         at: new Date().toISOString(),
         rows: Object.values(stored).filter((t) => t.region === ctx.region && (t.account || '') === ctx.account).length,
-        complete: false,
+        complete: Boolean(scans[txScanKey]?.complete),
       };
       await storageSet(STORAGE_KEYS.scans, scans);
 

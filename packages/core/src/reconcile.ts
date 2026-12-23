@@ -76,9 +76,14 @@ export function createEmptyWorkspace(): PersistedWorkspace {
   };
 }
 
-function findEdition(editions: EditionRecord[], r: LibraryScanRow): EditionRecord | undefined {
+function findEdition(
+  editions: EditionRecord[],
+  r: LibraryScanRow,
+  allowBlankMatch: boolean,
+): EditionRecord | undefined {
   const same = (e: EditionRecord) =>
-    e.region === r.region && (e.account === '' || e.account === r.account);
+    e.region === r.region &&
+    (e.account === r.account || (allowBlankMatch && (e.account === '' || r.account === '')));
 
   for (const e of editions) {
     if (same(e) && r.productId && e.productId === r.productId && e.titleId === r.titleId) {
@@ -150,7 +155,14 @@ export function mergeLibraryScan(
     const repRaw = part.find((x) => /^\d+$/.test(str(x.reportedTotal)))?.reportedTotal;
     const reportedTotal = repRaw ? Number.parseInt(repRaw, 10) : null;
     const date = str(first.scannedAt).slice(0, 10) || today;
-    const complete = !partial && (reportedTotal === null || part.length >= reportedTotal);
+    // Sony's header counter occasionally exceeds rendered unique tiles by a few hidden/duplicate entitlements.
+    // When the caller confirms a non-partial full scan, treat >=90% of reportedTotal as complete while still
+    // flagging genuinely truncated exports.
+    const complete =
+      !partial &&
+      (reportedTotal === null ||
+        part.length >= reportedTotal ||
+        part.length >= Math.max(1, Math.floor(reportedTotal * 0.9)));
 
     ws.scans = ws.scans.filter(
       (x) =>
@@ -173,14 +185,22 @@ export function mergeLibraryScan(
       sourceFile: source,
     });
 
+    // Only allow matching blank-account editions if there isn't another distinct named account in this region
+    const otherNamedInRegion = ws.editions.some(
+      (e) => e.region === region && e.account !== '' && e.account !== account,
+    );
+    const allowBlankMatch = !otherNamedInRegion;
+
     const hadAny = ws.editions.some(
-      (e) => e.region === region && (e.account === '' || e.account === account),
+      (e) =>
+        e.region === region &&
+        (e.account === account || (allowBlankMatch && e.account === '')),
     );
     const seen = new Set<EditionRecord>();
     const addedRows: LibraryScanRow[] = [];
 
     for (const r of part) {
-      let e = findEdition(ws.editions, r);
+      let e = findEdition(ws.editions, r, allowBlankMatch);
       if (!e) {
         const auto = classifyLibrary(r.name);
         e = {
@@ -267,7 +287,7 @@ export function mergeLibraryScan(
       for (const e of ws.editions) {
         if (
           e.region === region &&
-          (e.account === '' || e.account === account) &&
+          (e.account === account || (allowBlankMatch && e.account === '')) &&
           !seen.has(e) &&
           e.status !== 'Missing'
         ) {
@@ -295,9 +315,12 @@ export function mergeLibraryScan(
   return { added: totalAdded, missing: totalMissing, accounts };
 }
 
-export function txDedupeKey(t: Pick<TransactionRecord, 'date' | 'account' | 'name' | 'amount' | 'orderId'>): string {
+export function txDedupeKey(
+  t: Pick<TransactionRecord, 'date' | 'region' | 'account' | 'name' | 'amount' | 'orderId'>,
+): string {
   return [
     t.date,
+    normalizeRegion(t.region),
     t.account,
     norm(t.name),
     Math.abs(t.amount ?? 0).toFixed(2),
@@ -309,71 +332,156 @@ export function mergeTransactions(
   ws: PersistedWorkspace,
   rows: TransactionScanRow[],
 ): { total: number; added: number } {
-  const firstLocale = rows.find((r) => r.locale)?.locale ?? '';
-  const dayFirst = inferDayFirst(
-    rows.map((r) => r.dateRaw),
-    firstLocale,
-  );
-
   const book = new Map<string, TransactionRecord>();
   const unpricedByOrder = new Map<string, string>();
   for (const t of ws.transactions) {
     const k = txDedupeKey(t);
     book.set(k, t);
     if (t.orderId && t.amount === null) {
-      unpricedByOrder.set(`${t.region}|${t.orderId}`, k);
+      unpricedByOrder.set(`${normalizeRegion(t.region)}|${t.orderId}`, k);
     }
   }
 
-  let added = 0;
+  // Group by region+account+locale before inferring DD/MM vs MM/DD so UK and US batches never corrupt each other
+  const byLocaleGroup = new Map<string, TransactionScanRow[]>();
   for (const r of rows) {
-    const [rawCur, amt] = parseAmount(r.amountRaw);
     const reg = normalizeRegion(r.region) || regionFromLocale(r.locale);
-    const cur = rawCur || (amt !== null ? REGION_CURRENCY[reg] ?? '' : '');
-    const rec: TransactionRecord = {
-      date: parseDate(r.dateRaw, dayFirst),
-      name: str(r.name),
-      amount: amt,
-      currency: cur,
-      orderId: parseOrderId(r.orderId),
-      region: txRegion(cur, reg),
-      account: str(r.account),
-      details: redactPii(r.details),
-    };
+    const gk = `${reg}|${str(r.account)}|${str(r.locale).toLowerCase()}`;
+    const list = byLocaleGroup.get(gk) ?? [];
+    list.push(r);
+    byLocaleGroup.set(gk, list);
+  }
 
-    // If an unpriced Order History placeholder exists for this Order ID, upgrade it instead of duplicating
-    const orderTag = rec.orderId ? `${rec.region}|${rec.orderId}` : '';
-    if (orderTag && rec.amount !== null && unpricedByOrder.has(orderTag)) {
-      const oldKey = unpricedByOrder.get(orderTag)!;
-      const oldRec = book.get(oldKey);
-      if (oldRec && !rec.details && oldRec.details) rec.details = oldRec.details;
-      book.delete(oldKey);
-      unpricedByOrder.delete(orderTag);
-    }
+  let added = 0;
+  for (const groupRows of byLocaleGroup.values()) {
+    const groupLocale = groupRows.find((r) => r.locale)?.locale ?? '';
+    const dayFirst = inferDayFirst(
+      groupRows.map((r) => r.dateRaw),
+      groupLocale,
+    );
 
-    // Conversely, never let an unpriced Order History row duplicate an already-priced Transaction History row
-    if (rec.orderId && rec.amount === null) {
-      const alreadyPriced = [...book.values()].some(
-        (t) => t.orderId === rec.orderId && (!rec.region || t.region === rec.region) && t.amount !== null,
-      );
-      if (alreadyPriced) continue;
-    }
+    for (const r of groupRows) {
+      const [rawCur, amt] = parseAmount(r.amountRaw);
+      const reg = normalizeRegion(r.region) || regionFromLocale(r.locale);
+      const cur = rawCur || (amt !== null ? REGION_CURRENCY[reg] ?? '' : '');
+      const rec: TransactionRecord = {
+        date: parseDate(r.dateRaw, dayFirst),
+        name: str(r.name),
+        amount: amt,
+        currency: cur,
+        orderId: parseOrderId(r.orderId),
+        region: txRegion(cur, reg),
+        account: str(r.account),
+        details: redactPii(r.details),
+      };
 
-    const key = txDedupeKey(rec);
-    const existing = book.get(key);
-    if (!existing) {
-      added++;
-      book.set(key, rec);
-      if (orderTag && rec.amount === null) unpricedByOrder.set(orderTag, key);
-    } else {
-      if (!rec.details && existing.details) rec.details = existing.details;
-      book.set(key, rec);
+      // If an unpriced Order History placeholder exists for this Order ID, upgrade it instead of duplicating
+      const orderTag = rec.orderId ? `${normalizeRegion(rec.region)}|${rec.orderId}` : '';
+      if (orderTag && rec.amount !== null && unpricedByOrder.has(orderTag)) {
+        const oldKey = unpricedByOrder.get(orderTag)!;
+        const oldRec = book.get(oldKey);
+        if (oldRec && !rec.details && oldRec.details) rec.details = oldRec.details;
+        book.delete(oldKey);
+        unpricedByOrder.delete(orderTag);
+      }
+
+      // Conversely, never let an unpriced Order History row duplicate an already-priced Transaction History row
+      if (rec.orderId && rec.amount === null) {
+        const alreadyPriced = [...book.values()].some(
+          (t) =>
+            t.orderId === rec.orderId &&
+            (!rec.region || normalizeRegion(t.region) === normalizeRegion(rec.region)) &&
+            t.amount !== null,
+        );
+        if (alreadyPriced) continue;
+      }
+
+      const key = txDedupeKey(rec);
+      const existing = book.get(key);
+      if (!existing) {
+        added++;
+        book.set(key, rec);
+        if (orderTag && rec.amount === null) unpricedByOrder.set(orderTag, key);
+      } else {
+        if (!rec.details && existing.details) rec.details = existing.details;
+        book.set(key, rec);
+      }
     }
   }
 
   ws.transactions = [...book.values()];
   ws.updatedAt = new Date().toISOString();
   return { total: rows.length, added };
+}
+
+function deduplicateWorkspaceRecords(ws: PersistedWorkspace): void {
+  // Deduplicate editions by (region, account, titleId/productId or normalized name+platform)
+  const edMap = new Map<string, EditionRecord>();
+  for (const e of ws.editions) {
+    const idPart = e.titleId || e.productId ? `${e.titleId}|${e.productId}` : `${norm(e.name)}|${e.platform}`;
+    const k = `${normalizeRegion(e.region)}|${str(e.account)}|${idPart}`;
+    const prev = edMap.get(k);
+    if (!prev) {
+      edMap.set(k, e);
+    } else {
+      edMap.set(k, {
+        ...prev,
+        ...e,
+        status: prev.status === 'Present' || e.status === 'Present' ? 'Present' : 'Missing',
+        firstSeen:
+          prev.firstSeen && e.firstSeen
+            ? prev.firstSeen < e.firstSeen
+              ? prev.firstSeen
+              : e.firstSeen
+            : prev.firstSeen || e.firstSeen,
+        lastSeen:
+          prev.lastSeen && e.lastSeen
+            ? prev.lastSeen > e.lastSeen
+              ? prev.lastSeen
+              : e.lastSeen
+            : prev.lastSeen || e.lastSeen,
+        imageUrl: e.imageUrl || prev.imageUrl,
+        storeLink: e.storeLink || prev.storeLink,
+        conceptId: e.conceptId || prev.conceptId,
+      });
+    }
+  }
+  ws.editions = [...edMap.values()];
+
+  // Deduplicate transactions by txDedupeKey (keeping richer details)
+  const txMap = new Map<string, TransactionRecord>();
+  for (const t of ws.transactions) {
+    const k = txDedupeKey(t);
+    const prev = txMap.get(k);
+    if (!prev) {
+      txMap.set(k, t);
+    } else {
+      txMap.set(k, {
+        ...prev,
+        ...t,
+        details: t.details || prev.details,
+      });
+    }
+  }
+  ws.transactions = [...txMap.values()];
+
+  // Deduplicate scans on exact (scanDate, region, account, tab, sourceFile)
+  const scanMap = new Map<string, (typeof ws.scans)[number]>();
+  for (const s of ws.scans) {
+    const k = `${s.scanDate}|${normalizeRegion(s.region)}|${str(s.account)}|${s.tab}|${s.sourceFile}`;
+    const prev = scanMap.get(k);
+    if (!prev) {
+      scanMap.set(k, s);
+    } else {
+      scanMap.set(k, {
+        ...prev,
+        ...s,
+        rowsCaptured: Math.max(prev.rowsCaptured, s.rowsCaptured),
+        complete: prev.complete === 'Yes' || s.complete === 'Yes' ? 'Yes' : 'No',
+      });
+    }
+  }
+  ws.scans = [...scanMap.values()];
 }
 
 /**
@@ -422,6 +530,58 @@ export function unifyAccountLabels(ws: PersistedWorkspace): void {
   for (const t of ws.transactions) t.account = remap(t.region, t.account);
   for (const s of ws.scans) s.account = remap(s.region, s.account);
   for (const c of ws.changes) c.account = remap(c.region, c.account);
+  deduplicateWorkspaceRecords(ws);
+}
+
+/**
+ * Reassigns all workspace records (editions, transactions, scans, changes) for a specific
+ * (fromRegion, account) pair to a corrected region and deduplicates cleanly.
+ */
+export function reassignAccountRegion(
+  ws: PersistedWorkspace,
+  fromRegion: string,
+  account: string,
+  toRegion: string,
+): { editionsMoved: number; transactionsMoved: number; scansMoved: number } {
+  const srcReg = normalizeRegion(fromRegion);
+  const dstReg = normalizeRegion(toRegion);
+  const acct = str(account);
+  if (!dstReg || srcReg === dstReg) {
+    return { editionsMoved: 0, transactionsMoved: 0, scansMoved: 0 };
+  }
+
+  let editionsMoved = 0;
+  let transactionsMoved = 0;
+  let scansMoved = 0;
+
+  for (const e of ws.editions) {
+    if (normalizeRegion(e.region) === srcReg && str(e.account) === acct) {
+      e.region = dstReg;
+      if (e.storeLink) e.storeLink = linkForRegion(e.storeLink, dstReg);
+      editionsMoved++;
+    }
+  }
+  for (const t of ws.transactions) {
+    if (normalizeRegion(t.region) === srcReg && str(t.account) === acct) {
+      t.region = dstReg;
+      transactionsMoved++;
+    }
+  }
+  for (const s of ws.scans) {
+    if (normalizeRegion(s.region) === srcReg && str(s.account) === acct) {
+      s.region = dstReg;
+      scansMoved++;
+    }
+  }
+  for (const c of ws.changes) {
+    if (normalizeRegion(c.region) === srcReg && str(c.account) === acct) {
+      c.region = dstReg;
+    }
+  }
+
+  deduplicateWorkspaceRecords(ws);
+  ws.updatedAt = new Date().toISOString();
+  return { editionsMoved, transactionsMoved, scansMoved };
 }
 
 // ---- Matching Engine with Ambiguity Guard -----------------------------------------------

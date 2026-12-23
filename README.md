@@ -19,7 +19,7 @@ A **zero-password, 100% local** browser extension and interactive web app that t
    - Tap **Open PlayStation Store** → **Profile icon → Transaction History** *(use **Transaction History**, not Order History — Sony hides prices on Order History)* and tap **⚡ Quick Sync** or **▶ Full History** *(change Sony's "Last 3 Months" filter if you want all-time history)*.
    - Future refreshes use **Incremental Quick Sync** and finish in seconds.
 3. **Explore & Export**:
-   - Tap **📊 Open Interactive Dashboard** to search and filter games by platform/region/status, roll **🎲 Pick** (Backlog Roulette), track personal ratings & notes, browse a searchable **Transaction History** explorer with spend charts, verify wallet balances, restore hidden non-game items, switch Light/Dark/System themes, and resolve duplicates/bundles visually with 1 click.
+   - Tap **📊 Open Interactive Dashboard** to search and filter games by platform/region/status, roll **🎲 Pick** (Backlog Roulette), track personal ratings & notes, browse a searchable **Transaction History** explorer with spend charts, verify wallet balances, restore hidden non-game items, reassign account regions in 1 click, switch Light/Dark/System themes, and resolve duplicates/bundles visually.
    - Tap **⬇ Download Excel Workbook (`.xlsx`)** for a formatted spreadsheet with historical ECB currency conversion that works offline in **Microsoft Excel, Apple Numbers, LibreOffice, and Google Sheets** — or choose **Google Sheets Live Formulas** (`GOOGLEFINANCE` + `=IMAGE()`).
 
 ---
@@ -34,11 +34,11 @@ A **zero-password, 100% local** browser extension and interactive web app that t
 ### Option B — Full PlayStation Extension on Android (Before AMO Store Submission)
 Standard Firefox for Android (Release) only allows Mozilla-signed `.xpi` files. To test the unsigned pre-release `.xpi` directly on your phone today without a PC:
 1. Install **Firefox Nightly for Developers** from the Google Play Store.
-2. On your phone, download `psnlx-firefox-v9.2.0.xpi` from the latest [GitHub Release](https://github.com/D-Shah94/PSN-Library-Exporter/releases).
+2. On your phone, download `psnlx-firefox-v9.3.0.xpi` from the latest [GitHub Release](https://github.com/D-Shah94/PSN-Library-Exporter/releases).
 3. In Firefox Nightly, navigate to `about:config`, search for `xpinstall.signatures.required`, and toggle it to **`false`**.
 4. Open **Settings → About Firefox Nightly** and tap the **Firefox logo 5 times** to unlock the Debug menu.
-5. Go back to **Settings** → tap **Install extension from file** → pick `psnlx-firefox-v9.2.0.xpi` → tap **Add**.
-6. Visit `https://library.playstation.com/recently-purchased`, sign in, and use the bottom-left pill / bottom sheet or tap **⋮ → Extensions → PSNLX**.
+5. Go back to **Settings** → tap **Install extension from file** → pick `psnlx-firefox-v9.3.0.xpi` → tap **Add**.
+6. Visit `https://library.playstation.com/recently-purchased`, sign in, and use the bottom-left pill / bottom sheet (including the Region dropdown if scanning a secondary-region account) or tap **⋮ → Extensions → PSNLX**.
 
 *(Once signed on Firefox Add-ons / AMO—either public or self-distributed unlisted—the signed `.xpi` installs directly on regular Firefox for Android too.)*
 

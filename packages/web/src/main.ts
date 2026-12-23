@@ -20,6 +20,7 @@ import {
   parseTrophyCsv,
   parseWorkspaceBackup,
   PRIORITIES,
+  reassignAccountRegion,
   reconcileWorkspace,
   REGION_CURRENCY,
   serializeWorkspaceBackup,
@@ -36,6 +37,7 @@ import type { WorkbookMode } from '@psnlx/core/excel';
 import {
   isRunningInExtension,
   loadWorkspace,
+  reassignCapturedRegionInExtension,
   resetAllData,
   saveWorkspace,
   watchExtensionCaptures,
@@ -46,6 +48,33 @@ type TabId = 'library' | 'spend' | 'review' | 'import' | 'export';
 type FilterId = 'all' | 'purchased' | 'psplus' | 'backlog' | 'playing' | 'finished' | 'platinum';
 type SortId = 'name' | 'acquired' | 'price' | 'trophy' | 'igdb';
 type ThemePref = 'system' | 'light' | 'dark';
+
+const COMMON_REGIONS = [
+  'UK',
+  'US',
+  'TR',
+  'EU',
+  'CA',
+  'AU',
+  'NZ',
+  'JP',
+  'IN',
+  'BR',
+  'PL',
+  'DE',
+  'FR',
+  'ES',
+  'IT',
+  'HK',
+  'SG',
+  'KR',
+  'MX',
+  'ZA',
+  'CH',
+  'SE',
+  'NO',
+  'DK',
+];
 
 const COMMON_CURRENCIES = [
   'GBP',
@@ -1202,6 +1231,24 @@ function renderReviewTab(): string {
 
 function renderImportTab(): string {
   const inExt = isRunningInExtension();
+
+  const acctMap = new Map<string, { region: string; account: string; games: number; txs: number }>();
+  for (const e of workspace.editions) {
+    const k = `${e.region || 'UNKNOWN'}|${e.account || ''}`;
+    const cur = acctMap.get(k) ?? { region: e.region || 'UNKNOWN', account: e.account || '', games: 0, txs: 0 };
+    cur.games++;
+    acctMap.set(k, cur);
+  }
+  for (const t of workspace.transactions) {
+    const k = `${t.region || 'UNKNOWN'}|${t.account || ''}`;
+    const cur = acctMap.get(k) ?? { region: t.region || 'UNKNOWN', account: t.account || '', games: 0, txs: 0 };
+    cur.txs++;
+    acctMap.set(k, cur);
+  }
+  const accountsList = [...acctMap.values()].sort(
+    (a, b) => a.region.localeCompare(b.region) || a.account.localeCompare(b.account),
+  );
+
   return `
     <div class="card">
       <h2>Import or Sync Your PlayStation Data</h2>
@@ -1224,6 +1271,44 @@ function renderImportTab(): string {
         }
       </div>
     </div>
+
+    ${
+      accountsList.length > 0
+        ? `
+      <section class="card" style="margin-top:1rem">
+        <h3>Accounts &amp; Regions (${accountsList.length})</h3>
+        <p class="small muted" style="margin-top:0.25rem">
+          If a secondary account was scanned under your browser's local region (e.g. UK instead of US/TR), reassign its region here in 1 click — PSNLX will also remember it for future scans.
+        </p>
+        <div style="display:flex;flex-direction:column;gap:0.55rem">
+          ${accountsList
+            .map((a, idx) => {
+              const regionChoices = COMMON_REGIONS.includes(a.region)
+                ? COMMON_REGIONS
+                : [a.region, ...COMMON_REGIONS];
+              return `
+                <div class="review-card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.6rem">
+                  <div>
+                    <strong>${esc(a.region)}${a.account ? ` · ${esc(a.account)}` : ' · (Unnamed account)'}</strong>
+                    <div class="small muted">${a.games} library items · ${a.txs} transactions</div>
+                  </div>
+                  <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap">
+                    <select class="select acct-region-select" data-acct-idx="${idx}" aria-label="New region for ${esc(a.account || a.region)}">
+                      ${regionChoices.map((r) => `<option value="${esc(r)}" ${r === a.region ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+                    </select>
+                    <button type="button" class="btn btn-sm btn-reassign-region" data-acct-idx="${idx}" data-from-region="${esc(a.region)}" data-account="${esc(a.account)}">
+                      Change Region
+                    </button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </section>
+    `
+        : ''
+    }
 
     <div class="grid-2" style="margin-top:1rem">
       <section class="card">
@@ -1628,6 +1713,26 @@ function wireEvents() {
         ? `Synced ${res.syncedNew} new items from the extension.`
         : 'Already up to date with extension captures.',
     );
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.btn-reassign-region').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const idx = btn.dataset.acctIdx;
+      const fromReg = btn.dataset.fromRegion ?? '';
+      const account = btn.dataset.account ?? '';
+      const sel = document.querySelector<HTMLSelectElement>(`.acct-region-select[data-acct-idx="${idx}"]`);
+      const toReg = sel?.value ?? '';
+      if (!toReg || toReg === fromReg) {
+        showToast('Pick a different target region first.');
+        return;
+      }
+      const moved = reassignAccountRegion(workspace, fromReg, account, toReg);
+      await reassignCapturedRegionInExtension(fromReg, account, toReg);
+      await recomputeAndSave(true);
+      showToast(
+        `Moved ${account || 'account'} from ${fromReg} → ${toReg} (${moved.editionsMoved} library items, ${moved.transactionsMoved} transactions).`,
+      );
+    });
   });
 
   // Export & Settings

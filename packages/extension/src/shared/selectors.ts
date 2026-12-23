@@ -70,6 +70,7 @@ export const I18N_PATTERNS = {
     /(?:of|de|sur|von|di|van|av|z)\s+([\d.,\s]+)\)/i,
     /\/\s*([\d.,]+)\)?$/,
     /\(\s*[\d.,]+\s*[-–]\s*[\d.,]+\s*[^\d)]+?([\d.,]+)\s*\)/,
+    /\(\s*([\d.,]+)\s*\)\s*$/,
   ],
   noMoreTx:
     /no more transactions|no hay m[aá]s transacciones|aucune autre transaction|keine weiteren transaktionen|nessun'altra transazione|sem mais transa[cç][oõ]es|daha fazla i[sş]lem yok|これ以上の取引はありません/i,

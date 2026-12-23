@@ -1,4 +1,4 @@
-import { acctLabel } from '@psnlx/core/lite';
+import { acctLabel, regionFromUrl } from '@psnlx/core/lite';
 import {
   extApi,
   STORAGE_KEYS,
@@ -8,12 +8,20 @@ import {
 } from '../shared/browserApi.js';
 import {
   buildSafeLayoutDiagnostic,
+  LIB_SELECTORS,
   ORDER_DETAILS_SELECTORS,
   ORDER_HISTORY_SELECTORS,
   TX_SELECTORS,
 } from '../shared/selectors.js';
 import { createOverlayHud } from './overlayUi.js';
-import { LibraryScraper, readOwnIdentity, rememberIdentity } from './libraryScraper.js';
+import {
+  COMMON_PSN_REGIONS,
+  LibraryScraper,
+  readOwnIdentity,
+  rememberIdentity,
+  resolveLibraryIdentity,
+  setAccountRegionOverride,
+} from './libraryScraper.js';
 import { TransactionScraper } from './txScraper.js';
 import { captureSingleOrderDetails, OrderHistoryScraper } from './orderHistoryScraper.js';
 import { syncPsnpPageTrophies } from './psnpScraper.js';
@@ -34,28 +42,44 @@ function openStore() {
   void extApi.runtime.sendMessage({ type: 'PSNLX_OPEN_STORE' });
 }
 
+function readFirstTileRegion(): string {
+  const link = document.querySelector(`${LIB_SELECTORS.tile} ${LIB_SELECTORS.link}`);
+  const href = link?.getAttribute('href') ?? '';
+  return href ? regionFromUrl(href) : '';
+}
+
 if (location.hostname === 'library.playstation.com' && !inFrame) {
   let scraper: LibraryScraper;
+  let manualRegion = '';
+  let lastAccountSeen = '';
 
   const hud = createOverlayHud({
     title: 'PSNLX Library',
     subtitle: 'Local-first · Zero passwords',
     startCollapsedOnMobile: true,
     onHeaderDashboard: openDashboard,
+    regionPicker: {
+      regions: COMMON_PSN_REGIONS,
+      onChange: (reg) => {
+        manualRegion = reg;
+        const own = readOwnIdentity();
+        void setAccountRegionOverride(own.account, reg).then(() => void refreshBanner());
+      },
+    },
     buttons: [
       {
         id: 'quick',
         label: '⚡ Quick Sync',
         variant: 'primary',
         title: 'Grab newly added games in seconds',
-        onClick: () => void scraper.run({ quick: true }),
+        onClick: () => void scraper.run({ quick: true, regionOverride: manualRegion || undefined }),
       },
       {
         id: 'full',
         label: '▶ Full Scan',
         variant: 'secondary',
         title: 'Scan every page (resumes from checkpoint)',
-        onClick: () => void scraper.run({ quick: false }),
+        onClick: () => void scraper.run({ quick: false, regionOverride: manualRegion || undefined }),
       },
       {
         id: 'pause',
@@ -97,10 +121,21 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
   });
 
   const refreshBanner = async () => {
-    const id = readOwnIdentity();
+    const id = await resolveLibraryIdentity(readFirstTileRegion(), manualRegion || undefined);
+    if (id.account && id.account !== lastAccountSeen) {
+      // Account switched in this tab — clear any prior tab-local manual override
+      if (lastAccountSeen) manualRegion = '';
+      lastAccountSeen = id.account;
+    }
     if (id.region || id.account) {
       if (id.account) await rememberIdentity(id);
       hud.setIdentity(acctLabel(id.region, id.account) || id.region);
+      hud.setRegion(
+        id.region,
+        id.regionSource === 'locale'
+          ? 'Region guessed from browser locale — change dropdown if this account is from another country.'
+          : '',
+      );
       const scans = await storageGet<Record<string, StoredScanSummary>>(STORAGE_KEYS.scans, {});
       const libScan = scans[`lib|${id.region}|${id.account}|recently-purchased`];
       hud.setButtonLabel('quick', libScan && libScan.rows > 0 ? '⚡ Quick Sync' : '▶ Start First Scan');
@@ -134,7 +169,7 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
     }
     if (msg.type === 'PSNLX_START_LIB') {
       hud.setCollapsed(false);
-      void scraper.run({ quick: msg.quick });
+      void scraper.run({ quick: msg.quick, regionOverride: manualRegion || undefined });
       sendResponse({ started: true });
       return false;
     }
@@ -174,25 +209,40 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
   const mountTxDrawer = () => {
     mountedMode = 'tx';
     let txScraper: TransactionScraper;
+    let manualRegion = '';
+
     const hud = createOverlayHud({
       title: 'PSNLX Transactions',
       subtitle: 'PII-redacted · Local-only',
       startCollapsedOnMobile: false,
       onHeaderDashboard: openDashboard,
+      regionPicker: {
+        regions: COMMON_PSN_REGIONS,
+        onChange: (reg) => {
+          manualRegion = reg;
+          void txScraper.resolveContext(reg).then((ctx) => {
+            hud.setIdentity(acctLabel(ctx.region, ctx.account) || ctx.region);
+            hud.setRegion(ctx.region, '');
+            if (ctx.account) void setAccountRegionOverride(ctx.account, ctx.region);
+          });
+        },
+      },
       buttons: [
         {
           id: 'quick',
           label: '⚡ Quick Sync',
           variant: 'primary',
           title: 'Capture new transactions until catching up to previous scan',
-          onClick: () => void txScraper.run({ quick: true, expandPaid: true }),
+          onClick: () =>
+            void txScraper.run({ quick: true, expandPaid: true, regionOverride: manualRegion || undefined }),
         },
         {
           id: 'full',
           label: '▶ Full History',
           variant: 'secondary',
           title: 'Scroll entire history and read itemized prices',
-          onClick: () => void txScraper.run({ quick: false, expandPaid: true }),
+          onClick: () =>
+            void txScraper.run({ quick: false, expandPaid: true, regionOverride: manualRegion || undefined }),
         },
         {
           id: 'pause',
@@ -230,7 +280,17 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
       onIdentity: (label) => hud.setIdentity(label),
     });
 
-    const checkDateFilter = () => {
+    const refreshTxHud = async () => {
+      const ctx = await txScraper.resolveContext(manualRegion || undefined);
+      if (ctx.region || ctx.account) {
+        hud.setIdentity(acctLabel(ctx.region, ctx.account) || ctx.region);
+        hud.setRegion(
+          ctx.region,
+          ctx.regionSource === 'locale'
+            ? 'Region guessed from browser locale — change dropdown if needed.'
+            : '',
+        );
+      }
       const narrow = txScraper.detectNarrowDateFilter();
       hud.setSub(
         narrow
@@ -238,8 +298,8 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
           : '',
       );
     };
-    checkDateFilter();
-    setInterval(checkDateFilter, 2500);
+    void refreshTxHud();
+    setInterval(() => void refreshTxHud(), 2500);
 
     window.addEventListener('beforeunload', (e) => {
       if (txScraper.running) {
@@ -260,7 +320,11 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
       }
       if (msg.type === 'PSNLX_START_TX') {
         hud.setCollapsed(false);
-        void txScraper.run({ quick: msg.quick, expandPaid: msg.expandPaid });
+        void txScraper.run({
+          quick: msg.quick,
+          expandPaid: msg.expandPaid,
+          regionOverride: manualRegion || undefined,
+        });
         sendResponse({ started: true });
         return false;
       }
@@ -283,11 +347,19 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
   const mountOrderHistory = () => {
     mountedMode = 'order-history';
     let orderScraper: OrderHistoryScraper;
+    let manualRegion = '';
     const hud = createOverlayHud({
       title: 'PSNLX · Order History',
       subtitle: 'Tip: Transaction History includes prices',
       startCollapsedOnMobile: false,
       onHeaderDashboard: openDashboard,
+      regionPicker: {
+        regions: COMMON_PSN_REGIONS,
+        onChange: (reg) => {
+          manualRegion = reg;
+          hud.setRegion(reg, '');
+        },
+      },
       buttons: [
         {
           id: 'open-store',
@@ -301,7 +373,7 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
           label: '▶ Scan Order List (No Prices)',
           variant: 'secondary',
           title: 'Capture dates, order IDs, and titles from this page',
-          onClick: () => void orderScraper.run({ quick: false }),
+          onClick: () => void orderScraper.run({ quick: false, regionOverride: manualRegion || undefined }),
         },
         {
           id: 'stop',
@@ -347,7 +419,7 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
       }
       if (msg.type === 'PSNLX_START_TX') {
         hud.setCollapsed(false);
-        void orderScraper.run({ quick: msg.quick });
+        void orderScraper.run({ quick: msg.quick, regionOverride: manualRegion || undefined });
         sendResponse({ started: true });
         return false;
       }

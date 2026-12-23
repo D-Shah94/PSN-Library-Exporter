@@ -5,6 +5,7 @@ import {
   normalizeRegion,
   parseAmount,
   regionFromLocale,
+  STRONG_CURRENCIES,
   type TransactionScanRow,
 } from '@psnlx/core/lite';
 import {
@@ -13,10 +14,11 @@ import {
   storageSet,
   type AccountIdentity,
   type LiveScanStatus,
+  type RegionSource,
   type StoredScanSummary,
 } from '../shared/browserApi.js';
 import { I18N_PATTERNS, TX_SELECTORS } from '../shared/selectors.js';
-import { readOwnIdentity } from './libraryScraper.js';
+import { readOwnIdentity, rememberIdentity } from './libraryScraper.js';
 import { ScanWakeLock } from './wakeLock.js';
 
 const CFG = {
@@ -106,25 +108,85 @@ export class TransactionScraper {
     return document.querySelector(TX_SELECTORS.wrap) ?? document.scrollingElement ?? document.documentElement;
   }
 
-  private guessRegion(): string {
-    const first = this.cards()[0];
-    const amt = first ? this.fieldsOf(first)[1] ?? '' : '';
-    const [cur] = parseAmount(amt);
-    if (cur && CURRENCY_REGION[cur]) return CURRENCY_REGION[cur]!;
-    return regionFromLocale(document.documentElement.lang);
+  private guessRegionFromCards(): { region: string; currency: string; strong: boolean } {
+    const list = [...this.cards()].slice(0, 15);
+    for (const card of list) {
+      const amt = this.fieldsOf(card)[1] ?? '';
+      const [cur] = parseAmount(amt);
+      if (cur && CURRENCY_REGION[cur]) {
+        return {
+          region: normalizeRegion(CURRENCY_REGION[cur]!),
+          currency: cur,
+          strong: STRONG_CURRENCIES.has(cur),
+        };
+      }
+    }
+    return { region: '', currency: '', strong: false };
   }
 
-  private async resolveContext(): Promise<{ region: string; account: string }> {
+  async resolveContext(regionOverride?: string): Promise<{
+    region: string;
+    account: string;
+    regionSource: RegionSource;
+  }> {
     const own = readOwnIdentity();
-    const guessed = this.guessRegion();
-    if (own.account) {
-      return { region: normalizeRegion(own.region || guessed), account: own.account };
-    }
+    const fromCards = this.guessRegionFromCards();
+    const localeReg = regionFromLocale(document.documentElement.lang);
     const shared = await storageGet<AccountIdentity | null>(STORAGE_KEYS.ident, null);
-    if (shared?.account && Date.now() - Date.parse(shared.at) < 120 * 60 * 1000) {
-      return { region: normalizeRegion(shared.region || guessed), account: shared.account };
+    const byReg = await storageGet<Record<string, AccountIdentity>>(STORAGE_KEYS.identByRegion, {});
+    const overrides = await storageGet<Record<string, string>>(STORAGE_KEYS.regionOverrides, {});
+    const sharedFresh = Boolean(shared?.account && Date.now() - Date.parse(shared.at) < 120 * 60 * 1000);
+
+    // 1. Explicit manual HUD selection wins
+    if (regionOverride) {
+      const reg = normalizeRegion(regionOverride);
+      const acct =
+        own.account ||
+        (sharedFresh && shared && (!shared.region || shared.region === reg) ? shared.account : '') ||
+        byReg[reg]?.account ||
+        '';
+      return { region: reg, account: acct, regionSource: 'override' };
     }
-    return { region: normalizeRegion(guessed), account: '' };
+
+    // 2. If page itself exposes an onlineId, respect per-account override, strong currency, or session country
+    if (own.account) {
+      if (overrides[own.account]) {
+        return { region: normalizeRegion(overrides[own.account]!), account: own.account, regionSource: 'override' };
+      }
+      if (fromCards.strong && fromCards.region) {
+        return { region: fromCards.region, account: own.account, regionSource: 'currency' };
+      }
+      if (own.region && own.regionSource === 'account') {
+        return { region: own.region, account: own.account, regionSource: 'account' };
+      }
+      const reg = normalizeRegion(fromCards.region || own.region || localeReg);
+      return {
+        region: reg,
+        account: own.account,
+        regionSource: fromCards.region ? 'currency' : own.regionSource,
+      };
+    }
+
+    // 3. In the checkout iframe (no own.account): NEVER let a stale shared identity from Account A
+    //    override a conflicting currency on Account B!
+    if (fromCards.region) {
+      const sharedMatchesRegion =
+        sharedFresh &&
+        shared?.account &&
+        (!shared.region ||
+          normalizeRegion(shared.region) === fromCards.region ||
+          shared.regionSource === 'locale');
+      const regAccount = sharedMatchesRegion ? shared!.account : byReg[fromCards.region]?.account ?? '';
+      return { region: fromCards.region, account: regAccount, regionSource: 'currency' };
+    }
+
+    if (sharedFresh && shared?.account) {
+      const reg = normalizeRegion(overrides[shared.account] || shared.region || localeReg);
+      return { region: reg, account: shared.account, regionSource: shared.regionSource ?? 'locale' };
+    }
+
+    const reg = normalizeRegion(localeReg);
+    return { region: reg, account: '', regionSource: reg ? 'locale' : 'none' };
   }
 
   private keyOf(region: string, account: string, card: Element) {
@@ -135,7 +197,7 @@ export class TransactionScraper {
     return { key, f, orderId };
   }
 
-  async run(options: { quick: boolean; expandPaid: boolean }): Promise<void> {
+  async run(options: { quick: boolean; expandPaid: boolean; regionOverride?: string }): Promise<void> {
     if (this.running) return;
     this.running = true;
     this.paused = false;
@@ -144,10 +206,13 @@ export class TransactionScraper {
 
     let acctText = '';
     try {
-      const ctx = await this.resolveContext();
+      const ctx = await this.resolveContext(options.regionOverride);
       if (!ctx.region) {
-        await this.publishStatus('Waiting for transactions to appear — reload and tap Start again.', null, '');
+        await this.publishStatus('Waiting for transactions to appear — pick a region above or reload, then tap Start.', null, '');
         return;
+      }
+      if (ctx.account) {
+        await rememberIdentity({ account: ctx.account, region: ctx.region, regionSource: ctx.regionSource });
       }
       acctText = acctLabel(ctx.region, ctx.account);
       this.callbacks.onIdentity(acctText || ctx.region);
@@ -255,6 +320,10 @@ export class TransactionScraper {
           await sleep(rnd(CFG.fastMinMs, CFG.fastMaxMs));
         } else {
           stagnant++;
+          if (!more && !this.hasError() && w.scrollHeight <= w.clientHeight + 48 && stagnant >= 2) {
+            reachedEnd = true;
+            break;
+          }
           w.scrollTo({ top: Math.max(0, w.scrollHeight - 700) });
           if (stagnant === 2 && this.cards().length > 0) {
             this.cards()[this.cards().length - 1]!.scrollIntoView({ block: 'end' });

@@ -7,6 +7,7 @@ import {
   mergeTransactions,
   parseOrderDetails,
   parsePsnpHtml,
+  reassignAccountRegion,
   reconcileWorkspace,
 } from '../src/index.js';
 import { buildWorkbookBuffer, importPreviousWorkbook } from '../src/excel.js';
@@ -281,5 +282,68 @@ describe('reconcile, parsers & workbook round-trip', () => {
     ]);
     expect(ws.transactions).toHaveLength(1);
     expect(ws.transactions[0]!.amount).toBe(19.99);
+  });
+
+  it('parses UK (DD/MM/YYYY) and US (MM/DD/YYYY) transaction dates independently in the same batch', () => {
+    const ws = createEmptyWorkspace();
+    mergeTransactions(ws, [
+      {
+        dateRaw: '04/09/2026', // 4 September 2026 in en-gb
+        name: 'UK Game',
+        amountRaw: '£10.00',
+        orderId: '5001',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerUK',
+        details: '',
+      },
+      {
+        dateRaw: '04/09/2026', // April 9, 2026 in en-us
+        name: 'US Game',
+        amountRaw: '$10.00',
+        orderId: '5002',
+        locale: 'en-us',
+        region: 'US',
+        account: 'GamerUS',
+        details: '',
+      },
+    ]);
+    const uk = ws.transactions.find((t) => t.orderId === '5001')!;
+    const us = ws.transactions.find((t) => t.orderId === '5002')!;
+    expect(uk.date).toBe('2026-09-04');
+    expect(us.date).toBe('2026-04-09');
+  });
+
+  it('marks a full library scan complete when Sony reportedTotal slightly exceeds rendered tiles, and supports reassignAccountRegion', () => {
+    const ws = createEmptyWorkspace();
+    // Simulate a 20-game account where Sony reports 21 in the header
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      name: `Game ${i + 1}`,
+      platform: 'PS5',
+      titleId: `PPSA${String(10000 + i)}`,
+      productId: `UP0001-PPSA${String(10000 + i)}`,
+      conceptId: '',
+      subscription: 'NONE',
+      storeUrl: `https://store.playstation.com/en-gb/product/UP0001-PPSA${String(10000 + i)}`,
+      image: '',
+      region: 'UK', // Initially mis-allocated to UK due to browser locale
+      account: 'SecondAccount',
+      locale: 'en-gb',
+      tab: 'recently-purchased',
+      reportedTotal: '21',
+      scannedAt: '2026-12-22T12:00:00Z',
+    }));
+
+    mergeLibraryScan(ws, rows, 'extension-capture', false);
+    expect(ws.scans).toHaveLength(1);
+    expect(ws.scans[0]!.complete).toBe('Yes');
+
+    // Reassign SecondAccount from UK -> US
+    const moved = reassignAccountRegion(ws, 'UK', 'SecondAccount', 'US');
+    expect(moved.editionsMoved).toBe(20);
+    expect(moved.scansMoved).toBe(1);
+    expect(ws.editions.every((e) => e.region === 'US')).toBe(true);
+    expect(ws.editions[0]!.storeLink).toContain('/en-us/');
+    expect(ws.scans[0]!.region).toBe('US');
   });
 });

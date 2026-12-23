@@ -10,13 +10,18 @@ export const STORAGE_KEYS = {
   trophies: 'psnlx_capture_trophies_v9',
   scans: 'psnlx_capture_scans_v9',
   ident: 'psnlx_capture_ident_v9',
+  identByRegion: 'psnlx_capture_ident_by_region_v9',
+  regionOverrides: 'psnlx_region_overrides_v9',
   checkpoint: 'psnlx_capture_checkpoint_v9',
   scanStatus: 'psnlx_scan_status_v9',
 } as const;
 
+export type RegionSource = 'override' | 'account' | 'currency' | 'url' | 'locale' | 'none';
+
 export interface AccountIdentity {
   account: string;
   region: string;
+  regionSource?: RegionSource;
   at: string;
 }
 

@@ -129,6 +129,10 @@ export function chooseIgdbCandidate(
       const year = new Date(c.first_release_date * 1000).getUTCFullYear();
       if (year === yh) bonus += 0.05;
     }
+    // Prefer canonical base games over edition sub-entries (version_parent != null)
+    if (c.version_parent == null) bonus += 0.012;
+    // Slight preference for entries carrying critic or user ratings over empty stubs
+    if (c.aggregated_rating != null || c.rating != null) bonus += 0.008;
     scored.push({ total: sm + bonus, sim: sm, cand: c });
   }
 
@@ -191,39 +195,168 @@ function getCached(cache: Record<string, IgdbCacheEntry>, key: string): IgdbCand
   return entry.r;
 }
 
+export interface IgdbProxyHealth {
+  ok: boolean;
+  configured: boolean;
+  status: number;
+  message: string;
+}
+
+/**
+ * Verifies that an IGDB proxy URL is reachable and has Twitch credentials configured.
+ */
+export async function checkIgdbProxyHealth(
+  proxyUrl: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<IgdbProxyHealth> {
+  const proxy = resolveIgdbProxyUrl(proxyUrl);
+  if (!proxy) {
+    return { ok: false, configured: false, status: 0, message: 'No IGDB Proxy URL configured.' };
+  }
+  try {
+    const res = await fetchFn(`${proxy}/health`);
+    if (!res.ok) {
+      return {
+        ok: false,
+        configured: false,
+        status: res.status,
+        message: `Proxy responded with HTTP ${res.status}.`,
+      };
+    }
+    const data = (await res.json()) as { ok?: boolean; configured?: boolean; service?: string };
+    const ok = Boolean(data.ok);
+    const configured = Boolean(data.configured);
+    return {
+      ok,
+      configured,
+      status: res.status,
+      message:
+        ok && configured
+          ? 'IGDB proxy is online and Twitch credentials are active!'
+          : ok
+            ? 'Proxy is reachable, but TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET are not configured yet.'
+            : 'Unexpected response from proxy /health endpoint.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: false,
+      status: 0,
+      message: `Could not reach proxy: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
 export interface EnrichIgdbOptions {
   proxyUrl?: string;
   offlineOnly?: boolean;
   fetchFn?: typeof fetch;
+  signal?: AbortSignal;
+  /** Minimum delay between upstream (non-cached) IGDB proxy requests to respect IGDB's 4 req/s limit. */
+  minMissIntervalMs?: number;
   onProgress?: (done: number, total: number, title: string) => void;
 }
 
+const DEFAULT_MISS_INTERVAL_MS = 260;
+
 /**
  * Enriches library games with IGDB critic/user scores, release year, game type, and URL.
- * Uses local 45-day cache first, and calls the read-only IGDB proxy only for cache misses.
+ * Uses local 45-day cache first, batch-prefetches pinned IDs via `/games?ids=...`,
+ * and adaptively paces upstream misses to stay within IGDB's 4 req/s rate limit.
  */
 export async function enrichLibraryWithIgdb(
   ws: PersistedWorkspace,
   library: LibraryGame[],
   options: EnrichIgdbOptions = {},
-): Promise<{ enriched: LibraryGame[]; review: IgdbReviewItem[]; newLookups: number }> {
+): Promise<{
+  enriched: LibraryGame[];
+  review: IgdbReviewItem[];
+  newLookups: number;
+  aborted?: boolean;
+  abortedReason?: string;
+}> {
   const proxy = resolveIgdbProxyUrl(options.proxyUrl, ws.igdbProxyUrl);
   const offline = Boolean(options.offlineOnly || !proxy);
   const fetchFn = options.fetchFn ?? fetch;
+  const minMissGap = options.minMissIntervalMs ?? DEFAULT_MISS_INTERVAL_MS;
   const review: IgdbReviewItem[] = [];
   let newLookups = 0;
+  let lastUpstreamMissAt = 0;
+  let consecutiveFailures = 0;
+  let aborted = false;
+  let abortedReason: string | undefined;
+
+  const paceUpstream = async () => {
+    if (minMissGap <= 0 || lastUpstreamMissAt === 0) return;
+    const wait = minMissGap - (Date.now() - lastUpstreamMissAt);
+    if (wait > 0) {
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  };
+
+  const recordCacheHeader = (res: Response) => {
+    if (res.headers.get('X-Cache')?.toUpperCase() !== 'HIT') {
+      lastUpstreamMissAt = Date.now();
+    }
+  };
+
+  // Batch-prefetch all uncached pinned override IDs in chunks of 50 via /games?ids=...
+  if (!offline && !options.signal?.aborted) {
+    const missingIds = new Set<number>();
+    for (const game of library) {
+      const primaryRegion = (game.regions.split(',')[0]?.trim() || '*').toUpperCase();
+      const normTitle = igdbNorm(game.name);
+      const forcedId =
+        ws.overrides.igdbOverrides[`${primaryRegion}|${normTitle}`] ??
+        ws.overrides.igdbOverrides[`*|${normTitle}`];
+      if (forcedId && getCached(ws.igdbCache, `id|${forcedId}`) === null) {
+        missingIds.add(forcedId);
+      }
+    }
+    const idList = [...missingIds];
+    for (let start = 0; start < idList.length; start += 50) {
+      if (options.signal?.aborted) break;
+      const chunk = idList.slice(start, start + 50);
+      try {
+        await paceUpstream();
+        const res = await fetchFn(`${proxy}/games?ids=${chunk.join(',')}`, {
+          signal: options.signal,
+        });
+        recordCacheHeader(res);
+        if (res.ok) {
+          const data = (await res.json()) as { results?: IgdbCandidate[] };
+          const byId = new Map<number, IgdbCandidate>();
+          for (const item of Array.isArray(data.results) ? data.results : []) {
+            if (typeof item?.id === 'number') byId.set(item.id, item);
+          }
+          const now = Date.now();
+          for (const id of chunk) {
+            const found = byId.get(id);
+            ws.igdbCache[`id|${id}`] = { t: now, r: found ? [found] : [] };
+          }
+          newLookups++;
+          consecutiveFailures = 0;
+        }
+      } catch {
+        // Fall back to individual lookup below if batch endpoint is unavailable
+      }
+    }
+  }
 
   const searchRemote = async (term: string): Promise<IgdbCandidate[] | null> => {
     const key = `q|${igdbNorm(term)}`;
     const cached = getCached(ws.igdbCache, key);
     if (cached !== null || offline) return cached;
+    await paceUpstream();
     const url = `${proxy}/search?q=${encodeURIComponent(igdbClean(term))}`;
-    const res = await fetchFn(url);
+    const res = await fetchFn(url, { signal: options.signal });
+    recordCacheHeader(res);
     if (!res.ok) throw new Error(`IGDB proxy HTTP ${res.status}`);
     const data = (await res.json()) as { results?: IgdbCandidate[] };
     const results = Array.isArray(data.results) ? data.results : [];
     ws.igdbCache[key] = { t: Date.now(), r: results };
     newLookups++;
+    consecutiveFailures = 0;
     return results;
   };
 
@@ -231,19 +364,35 @@ export async function enrichLibraryWithIgdb(
     const key = `id|${id}`;
     const cached = getCached(ws.igdbCache, key);
     if (cached !== null || offline) return cached?.[0] ?? null;
+    await paceUpstream();
     const url = `${proxy}/game/${id}`;
-    const res = await fetchFn(url);
+    const res = await fetchFn(url, { signal: options.signal });
+    recordCacheHeader(res);
     if (!res.ok) throw new Error(`IGDB proxy HTTP ${res.status}`);
     const data = (await res.json()) as { game?: IgdbCandidate | null };
     const arr = data.game ? [data.game] : [];
     ws.igdbCache[key] = { t: Date.now(), r: arr };
     newLookups++;
+    consecutiveFailures = 0;
     return data.game ?? null;
   };
 
   const enriched: LibraryGame[] = [];
   for (let i = 0; i < library.length; i++) {
     const game = { ...library[i]! };
+
+    if (options.signal?.aborted) {
+      aborted = true;
+      abortedReason = 'Cancelled by user';
+      enriched.push(game);
+      continue;
+    }
+
+    if (aborted) {
+      enriched.push(game);
+      continue;
+    }
+
     const primaryRegion = (game.regions.split(',')[0]?.trim() || '*').toUpperCase();
     const normTitle = igdbNorm(game.name);
     const forcedId =
@@ -282,8 +431,19 @@ export async function enrichLibraryWithIgdb(
         }
       }
     } catch (err) {
+      if (options.signal?.aborted) {
+        aborted = true;
+        abortedReason = 'Cancelled by user';
+        enriched.push(game);
+        continue;
+      }
+      consecutiveFailures++;
       label = 'Error';
       why = String(err instanceof Error ? err.message : err).slice(0, 120);
+      if (consecutiveFailures >= 3 && newLookups === 0) {
+        aborted = true;
+        abortedReason = `Stopped after 3 consecutive proxy errors (${why}). Check your IGDB Proxy URL & Worker secrets.`;
+      }
     }
 
     if (best) {
@@ -324,5 +484,5 @@ export async function enrichLibraryWithIgdb(
     options.onProgress?.(i + 1, library.length, game.name);
   }
 
-  return { enriched, review, newLookups };
+  return { enriched, review, newLookups, aborted, abortedReason };
 }

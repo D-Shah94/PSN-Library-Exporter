@@ -212,36 +212,103 @@ export function createOverlayHud(options: {
   const card = document.createElement('section');
   card.className = 'card';
   card.setAttribute('aria-label', options.title);
-  card.innerHTML = `
-    <div class="sheet-handle" aria-hidden="true"></div>
-    <div class="hd">
-      <div>
-        <div class="hd-title">${options.title}</div>
-        ${options.subtitle ? `<div class="hd-sub">${options.subtitle}</div>` : ''}
-      </div>
-      <div class="hd-actions">
-        ${options.onHeaderDashboard ? `<button type="button" class="icon-btn" id="hdr-dash" title="Open PSNLX Dashboard" aria-label="Open PSNLX Dashboard">📊</button>` : ''}
-        <button type="button" class="icon-btn" id="min-btn" title="Minimize" aria-label="Minimize panel">–</button>
-      </div>
-    </div>
-    <div class="bd">
-      <div class="ident-row">
-        <div class="ident" id="ident">Detecting account…</div>
-        ${
-          options.regionPicker
-            ? `<select class="region-sel" id="region-sel" aria-label="Store region" title="Change if this PSN account belongs to a different region">${options.regionPicker.regions
-                .map((r) => `<option value="${r}">${r}</option>`)
-                .join('')}</select>`
-            : ''
-        }
-      </div>
-      <div class="region-note" id="region-note"></div>
-      <div class="bar" id="bar"><div class="bar-fill" id="bar-fill"></div></div>
-      <div class="status" id="status">Ready.</div>
-      <div class="sub" id="sub"></div>
-      <div class="btns" id="btns"></div>
-    </div>
-  `;
+
+  const sheetHandle = document.createElement('div');
+  sheetHandle.className = 'sheet-handle';
+  sheetHandle.setAttribute('aria-hidden', 'true');
+
+  const hdEl = document.createElement('div');
+  hdEl.className = 'hd';
+
+  const hdTextWrap = document.createElement('div');
+  const hdTitle = document.createElement('div');
+  hdTitle.className = 'hd-title';
+  hdTitle.textContent = options.title;
+  hdTextWrap.appendChild(hdTitle);
+  if (options.subtitle) {
+    const hdSub = document.createElement('div');
+    hdSub.className = 'hd-sub';
+    hdSub.textContent = options.subtitle;
+    hdTextWrap.appendChild(hdSub);
+  }
+
+  const hdActions = document.createElement('div');
+  hdActions.className = 'hd-actions';
+  if (options.onHeaderDashboard) {
+    const dashBtn = document.createElement('button');
+    dashBtn.type = 'button';
+    dashBtn.className = 'icon-btn';
+    dashBtn.id = 'hdr-dash';
+    dashBtn.title = 'Open PSNLX Dashboard';
+    dashBtn.setAttribute('aria-label', 'Open PSNLX Dashboard');
+    dashBtn.textContent = '📊';
+    hdActions.appendChild(dashBtn);
+  }
+  const minBtn = document.createElement('button');
+  minBtn.type = 'button';
+  minBtn.className = 'icon-btn';
+  minBtn.id = 'min-btn';
+  minBtn.title = 'Minimize';
+  minBtn.setAttribute('aria-label', 'Minimize panel');
+  minBtn.textContent = '–';
+  hdActions.appendChild(minBtn);
+
+  hdEl.append(hdTextWrap, hdActions);
+
+  const bdEl = document.createElement('div');
+  bdEl.className = 'bd';
+
+  const identRow = document.createElement('div');
+  identRow.className = 'ident-row';
+  const identEl = document.createElement('div');
+  identEl.className = 'ident';
+  identEl.id = 'ident';
+  identEl.textContent = 'Detecting account…';
+  identRow.appendChild(identEl);
+
+  let regionSel: HTMLSelectElement | null = null;
+  if (options.regionPicker) {
+    regionSel = document.createElement('select');
+    regionSel.className = 'region-sel';
+    regionSel.id = 'region-sel';
+    regionSel.setAttribute('aria-label', 'Store region');
+    regionSel.title = 'Change if this PSN account belongs to a different region';
+    for (const r of options.regionPicker.regions) {
+      const opt = document.createElement('option');
+      opt.value = r;
+      opt.textContent = r;
+      regionSel.appendChild(opt);
+    }
+    identRow.appendChild(regionSel);
+  }
+
+  const regionNoteEl = document.createElement('div');
+  regionNoteEl.className = 'region-note';
+  regionNoteEl.id = 'region-note';
+
+  const barEl = document.createElement('div');
+  barEl.className = 'bar';
+  barEl.id = 'bar';
+  const barFillEl = document.createElement('div');
+  barFillEl.className = 'bar-fill';
+  barFillEl.id = 'bar-fill';
+  barEl.appendChild(barFillEl);
+
+  const statusEl = document.createElement('div');
+  statusEl.className = 'status';
+  statusEl.id = 'status';
+  statusEl.textContent = 'Ready.';
+
+  const subEl = document.createElement('div');
+  subEl.className = 'sub';
+  subEl.id = 'sub';
+
+  const btnsWrap = document.createElement('div');
+  btnsWrap.className = 'btns';
+  btnsWrap.id = 'btns';
+
+  bdEl.append(identRow, regionNoteEl, barEl, statusEl, subEl, btnsWrap);
+  card.append(sheetHandle, hdEl, bdEl);
 
   shadow.append(style, pill, card);
 
@@ -250,7 +317,6 @@ export function createOverlayHud(options: {
     host.addEventListener(ev, (e) => e.stopPropagation());
   }
 
-  const btnsWrap = shadow.getElementById('btns')!;
   const btnEls = new Map<string, HTMLButtonElement>();
   for (const spec of options.buttons) {
     const b = document.createElement('button');
@@ -362,17 +428,10 @@ export function createOverlayHud(options: {
 
   document.body.appendChild(host);
 
-  const identEl = shadow.getElementById('ident')!;
-  const regionSel = shadow.getElementById('region-sel') as HTMLSelectElement | null;
-  const regionNoteEl = shadow.getElementById('region-note')!;
-  const statusEl = shadow.getElementById('status')!;
-  const subEl = shadow.getElementById('sub')!;
-  const barEl = shadow.getElementById('bar')!;
-  const barFillEl = shadow.getElementById('bar-fill')!;
-
   if (regionSel && options.regionPicker) {
-    regionSel.addEventListener('change', () => {
-      options.regionPicker!.onChange(regionSel.value);
+    const sel = regionSel;
+    sel.addEventListener('change', () => {
+      options.regionPicker!.onChange(sel.value);
     });
   }
 

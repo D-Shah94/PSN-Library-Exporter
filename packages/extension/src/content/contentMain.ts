@@ -148,7 +148,9 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
     }
   };
   void refreshBanner();
-  setInterval(() => void refreshBanner(), 3000);
+  setInterval(() => {
+    if (!document.hidden) void refreshBanner();
+  }, 3000);
 
   window.addEventListener('beforeunload', (e) => {
     if (scraper.running) {
@@ -191,6 +193,7 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
   // Share PSN Online ID & region from PlayStation Store so the Transaction History iframe always sees it!
   // Intentionally ignores PSNLX_START_TX so the embedded checkout.playstation.com iframe receives it.
   const shareStoreIdentity = () => {
+    if (document.hidden) return;
     const id = readOwnIdentity();
     if (id.account) void rememberIdentity(id);
   };
@@ -199,6 +202,7 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
 } else if (location.hostname === 'checkout.playstation.com') {
   if (!inFrame) {
     setInterval(() => {
+      if (document.hidden) return;
       const id = readOwnIdentity();
       if (id.account) void rememberIdentity(id);
     }, 2500);
@@ -299,7 +303,9 @@ if (location.hostname === 'library.playstation.com' && !inFrame) {
       );
     };
     void refreshTxHud();
-    setInterval(() => void refreshTxHud(), 2500);
+    setInterval(() => {
+      if (!document.hidden) void refreshTxHud();
+    }, 2500);
 
     window.addEventListener('beforeunload', (e) => {
       if (txScraper.running) {

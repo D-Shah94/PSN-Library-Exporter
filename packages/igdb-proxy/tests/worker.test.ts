@@ -116,5 +116,40 @@ describe('igdb-proxy Cloudflare Worker', () => {
     expect(denied.headers.get('Access-Control-Allow-Origin')).toBeNull();
     expect(denied.headers.get('Vary')).toBe('Origin');
   });
+
+  it('includes Standalone Expansion (type 4), version_parent, X-Cache MISS, and retries on HTTP 429', async () => {
+    let igdbCalls = 0;
+    let capturedBody = '';
+    const mockFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('id.twitch.tv')) {
+        expect(init?.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' });
+        return new Response(JSON.stringify({ access_token: 'tok456', expires_in: 3600 }), { status: 200 });
+      }
+      igdbCalls++;
+      capturedBody = String(init?.body ?? '');
+      if (igdbCalls === 1) {
+        return new Response('rate limited', { status: 429, headers: { 'Retry-After': '0.01' } });
+      }
+      return new Response(
+        JSON.stringify([{ id: 26192, name: 'Uncharted: The Lost Legacy', game_type: 4, version_parent: null }]),
+        { status: 200 },
+      );
+    }) as unknown as typeof fetch;
+
+    const res = await handleRequest(
+      new Request('https://proxy.example/search?q=Uncharted:%20The%20Lost%20Legacy'),
+      mockEnv,
+      undefined,
+      mockFetch,
+    );
+    expect(res.status).toBe(200);
+    expect(igdbCalls).toBe(2);
+    expect(capturedBody).toContain('game_type = (0,4,8,9,10,11)');
+    expect(capturedBody).toContain('version_parent');
+    expect(res.headers.get('X-Cache')).toBe('MISS');
+    expect(res.headers.get('Access-Control-Expose-Headers')).toBe('X-Cache');
+  });
 });
+
 

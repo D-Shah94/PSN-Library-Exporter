@@ -177,6 +177,7 @@ export interface IgdbCandidate {
   name: string;
   slug?: string;
   game_type?: number;
+  version_parent?: number | null;
   aggregated_rating?: number;
   aggregated_rating_count?: number;
   rating?: number;

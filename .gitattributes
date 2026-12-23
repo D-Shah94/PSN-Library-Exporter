@@ -1,0 +1,11 @@
+# Normalize text files to LF across Windows, macOS, and Linux checkouts
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.zip binary
+*.xpi binary
+*.xlsx binary

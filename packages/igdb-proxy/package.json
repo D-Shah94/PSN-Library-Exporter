@@ -1,6 +1,6 @@
 {
   "name": "@psnlx/igdb-proxy",
-  "version": "9.0.0",
+  "version": "9.4.0",
   "private": true,
   "type": "module",
   "scripts": {

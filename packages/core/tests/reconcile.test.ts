@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  checkIgdbProxyHealth,
   chooseIgdbCandidate,
   createEmptyWorkspace,
   detectCsvKind,
+  enrichLibraryWithIgdb,
   mergeLibraryScan,
   mergeTransactions,
   parseOrderDetails,
@@ -240,6 +242,101 @@ describe('reconcile, parsers & workbook round-trip', () => {
     expect(resolveIgdbProxyUrl('   ', 'https://custom.workers.dev/', 'https://default.workers.dev')).toBe(
       'https://custom.workers.dev',
     );
+
+    // Base game (version_parent: null + ratings) beats scoreless edition duplicate
+    const edChoice = chooseIgdbCandidate(
+      [
+        { id: 1, name: 'Elden Ring', game_type: 0, version_parent: 2, platforms: [167] },
+        { id: 2, name: 'Elden Ring', game_type: 0, version_parent: null, aggregated_rating: 96, platforms: [167] },
+      ],
+      'Elden Ring',
+      'PS5',
+    );
+    expect(edChoice.best?.id).toBe(2);
+    expect(edChoice.label).toBe('OK');
+  });
+
+  it('batch-prefetches pinned IGDB overrides, checks proxy health, and trips circuit breaker on dead proxy', async () => {
+    const ws = createEmptyWorkspace();
+    ws.overrides.igdbOverrides['*|hades'] = 113112;
+    ws.overrides.igdbOverrides['*|returnal'] = 134582;
+    mergeLibraryScan(ws, [
+      { name: 'Hades', platform: 'PS5', titleId: 'PPSA01', productId: 'P1', conceptId: '', subscription: 'NONE', storeUrl: '', image: '', region: 'UK', account: 'A', locale: 'en-gb', tab: 'recently-purchased', reportedTotal: '', scannedAt: '2026-12-23' },
+      { name: 'Returnal', platform: 'PS5', titleId: 'PPSA02', productId: 'P2', conceptId: '', subscription: 'NONE', storeUrl: '', image: '', region: 'UK', account: 'A', locale: 'en-gb', tab: 'recently-purchased', reportedTotal: '', scannedAt: '2026-12-23' },
+    ]);
+    const rec = reconcileWorkspace(ws);
+
+    const requestedUrls: string[] = [];
+    const mockFetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/health')) {
+        return new Response(JSON.stringify({ ok: true, configured: true }), { status: 200 });
+      }
+      if (url.includes('/games?ids=')) {
+        return new Response(
+          JSON.stringify({
+            results: [
+              { id: 113112, name: 'Hades', slug: 'hades', aggregated_rating: 93.4, game_type: 0 },
+              { id: 134582, name: 'Returnal', slug: 'returnal', aggregated_rating: 86.2, game_type: 0 },
+            ],
+          }),
+          { status: 200, headers: { 'X-Cache': 'HIT' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const health = await checkIgdbProxyHealth('https://proxy.example/', mockFetch);
+    expect(health.ok).toBe(true);
+    expect(health.configured).toBe(true);
+
+    const res = await enrichLibraryWithIgdb(ws, rec.library, {
+      proxyUrl: 'https://proxy.example',
+      fetchFn: mockFetch,
+      minMissIntervalMs: 0,
+    });
+    // Both pinned IDs resolved via a single batch /games?ids= call (no per-game /game/:id calls!)
+    expect(requestedUrls.filter((u) => u.includes('/games?ids='))).toHaveLength(1);
+    expect(requestedUrls.filter((u) => u.includes('/game/'))).toHaveLength(0);
+    expect(res.enriched.find((g) => g.name === 'Hades')?.criticIgdb).toBe(93.4);
+    expect(res.enriched.find((g) => g.name === 'Returnal')?.criticIgdb).toBe(86.2);
+
+    // Dead proxy trips circuit breaker after 3 consecutive errors instead of calling all 5
+    const ws2 = createEmptyWorkspace();
+    mergeLibraryScan(
+      ws2,
+      ['G1', 'G2', 'G3', 'G4', 'G5'].map((name, i) => ({
+        name,
+        platform: 'PS5',
+        titleId: `PPSA0${i}`,
+        productId: `PR${i}`,
+        conceptId: '',
+        subscription: 'NONE',
+        storeUrl: '',
+        image: '',
+        region: 'UK',
+        account: 'A',
+        locale: 'en-gb',
+        tab: 'recently-purchased',
+        reportedTotal: '',
+        scannedAt: '2026-12-23',
+      })),
+    );
+    const rec2 = reconcileWorkspace(ws2);
+    let failCalls = 0;
+    const deadFetch = (async () => {
+      failCalls++;
+      return new Response('Service Unavailable', { status: 503 });
+    }) as unknown as typeof fetch;
+    const deadRes = await enrichLibraryWithIgdb(ws2, rec2.library, {
+      proxyUrl: 'https://dead.example',
+      fetchFn: deadFetch,
+      minMissIntervalMs: 0,
+    });
+    expect(failCalls).toBe(3);
+    expect(deadRes.aborted).toBe(true);
+    expect(deadRes.abortedReason).toContain('3 consecutive');
   });
 
   it('upgrades unpriced Order History placeholders when priced Transaction History arrives for the same Order ID', () => {

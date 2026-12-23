@@ -231,6 +231,16 @@ export class OrderHistoryScraper {
       this.running = false;
       this.paused = false;
       await this.wakeLock.release();
+      const prev = await storageGet<LiveScanStatus | null>(STORAGE_KEYS.scanStatus, null);
+      await storageSet(STORAGE_KEYS.scanStatus, {
+        kind: 'idle',
+        running: false,
+        paused: false,
+        message: prev?.message ?? 'Idle',
+        progress: prev?.progress === 1 ? 1 : null,
+        accountLabel: acctText,
+        updatedAt: Date.now(),
+      } satisfies LiveScanStatus);
     }
   }
 }

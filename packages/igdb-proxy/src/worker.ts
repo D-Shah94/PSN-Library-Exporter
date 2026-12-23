@@ -14,12 +14,19 @@ export interface Env {
   ALLOWED_ORIGIN?: string;
 }
 
-const KEEP_TYPES = '0,8,9,10,11'; // Main Game, Remake, Remaster, Expanded Game, Port
+const KEEP_TYPES = '0,4,8,9,10,11'; // Main Game, Standalone Expansion, Remake, Remaster, Expanded Game, Port
 const FIELDS =
-  'name,slug,game_type,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,platforms';
+  'name,slug,game_type,version_parent,aggregated_rating,aggregated_rating_count,rating,rating_count,total_rating,total_rating_count,first_release_date,platforms';
 const CACHE_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+const UPSTREAM_TIMEOUT_MS = 10_000;
 
 let cachedToken: { token: string; expiresAt: number } | null = null;
+
+function upstreamSignal(): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+    : undefined;
+}
 
 function isOriginAllowed(origin: string, allowedList: string[]): boolean {
   for (const raw of allowedList) {
@@ -35,6 +42,7 @@ function corsHeaders(request: Request, env: Env): Record<string, string> {
   const base: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Expose-Headers': 'X-Cache',
     'X-Content-Type-Options': 'nosniff',
   };
   const configured = (env.ALLOWED_ORIGIN ?? '').trim();
@@ -79,6 +87,7 @@ async function getTwitchToken(env: Env, fetchFn: typeof fetch): Promise<string> 
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: params.toString(),
+    signal: upstreamSignal(),
   });
   if (!res.ok) {
     throw new Error(`Twitch OAuth failed (HTTP ${res.status})`);
@@ -91,12 +100,24 @@ async function getTwitchToken(env: Env, fetchFn: typeof fetch): Promise<string> 
   return cachedToken.token;
 }
 
+function retryDelayMs(res: Response, attempt: number): number {
+  const retryAfter = res.headers.get('Retry-After');
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    if (Number.isFinite(secs) && secs > 0) {
+      return Math.min(5000, Math.round(secs * 1000));
+    }
+  }
+  const base = 300 * 2 ** attempt;
+  return Math.min(4000, base + Math.round(Math.random() * 150));
+}
+
 async function queryIgdb(
   env: Env,
   apicalypseBody: string,
   fetchFn: typeof fetch,
 ): Promise<unknown[]> {
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const token = await getTwitchToken(env, fetchFn);
     const res = await fetchFn('https://api.igdb.com/v4/games', {
       method: 'POST',
@@ -107,13 +128,14 @@ async function queryIgdb(
         'Content-Type': 'text/plain',
       },
       body: apicalypseBody,
+      signal: upstreamSignal(),
     });
     if (res.status === 401 || res.status === 403) {
       cachedToken = null;
       continue;
     }
-    if (res.status === 429 && attempt < 2) {
-      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+    if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+      await new Promise((r) => setTimeout(r, retryDelayMs(res, attempt)));
       continue;
     }
     if (!res.ok) {
@@ -167,6 +189,7 @@ export async function handleRequest(
       for (const [k, v] of Object.entries(corsHeaders(request, env))) {
         headers.set(k, v);
       }
+      headers.set('X-Cache', 'HIT');
       return new Response(cached.body, {
         status: cached.status,
         statusText: cached.statusText,
@@ -183,7 +206,10 @@ export async function handleRequest(
       if (!rawQ || rawQ.length > 120) {
         return jsonResponse({ error: 'Query parameter "q" must be 1–120 characters' }, 400, request, env);
       }
-      const safe = rawQ.replace(/[\\"]/g, ' ').replace(/\s+/g, ' ').trim();
+      const safe = rawQ.replace(/[\\";]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!safe) {
+        return jsonResponse({ error: 'Query parameter "q" must contain searchable text' }, 400, request, env);
+      }
       const body = `search "${safe}"; fields ${FIELDS}; where game_type = (${KEEP_TYPES}); limit 15;`;
       const results = await queryIgdb(env, body, fetchFn);
       response = jsonResponse(
@@ -191,11 +217,21 @@ export async function handleRequest(
         200,
         request,
         env,
-        { 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` },
+        {
+          'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}`,
+          'X-Cache': 'MISS',
+        },
       );
     } else if (url.pathname === '/games') {
       const rawIds = (url.searchParams.get('ids') ?? '').trim();
-      const ids = [...new Set(rawIds.split(',').map((s) => Number.parseInt(s.trim(), 10)).filter((n) => Number.isSafeInteger(n) && n > 0))].slice(0, 50);
+      const ids = [
+        ...new Set(
+          rawIds
+            .split(',')
+            .map((s) => Number.parseInt(s.trim(), 10))
+            .filter((n) => Number.isSafeInteger(n) && n > 0),
+        ),
+      ].slice(0, 50);
       if (ids.length === 0) {
         return jsonResponse({ error: 'Provide 1–50 positive integer IDs via ?ids=1,2,3' }, 400, request, env);
       }
@@ -205,7 +241,10 @@ export async function handleRequest(
         200,
         request,
         env,
-        { 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` },
+        {
+          'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}`,
+          'X-Cache': 'MISS',
+        },
       );
     } else if (/^\/game\/\d+$/.test(url.pathname)) {
       const id = Number.parseInt(url.pathname.slice('/game/'.length), 10);
@@ -218,7 +257,10 @@ export async function handleRequest(
         200,
         request,
         env,
-        { 'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}` },
+        {
+          'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}`,
+          'X-Cache': 'MISS',
+        },
       );
     } else {
       return jsonResponse({ error: 'Not found' }, 404, request, env);

@@ -2,6 +2,7 @@ import './styles.css';
 import {
   ALL_TYPES,
   baseKey,
+  checkIgdbProxyHealth,
   collectNeededFxPairs,
   collKey,
   createEmptyWorkspace,
@@ -115,6 +116,7 @@ let txSearchQuery = '';
 let txCategoryFilter = 'all';
 let themePref: ThemePref = (localStorage.getItem('psnlx_theme') as ThemePref) || 'system';
 let busyMessage = '';
+let igdbAbortController: AbortController | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 function applyTheme(pref: ThemePref) {
@@ -422,6 +424,19 @@ async function refreshFx(silent = false) {
   }
 }
 
+async function testIgdbProxy() {
+  const proxyInp = document.getElementById('s-igdb-proxy') as HTMLInputElement | null;
+  const candidate = proxyInp ? proxyInp.value.trim() : workspace.igdbProxyUrl;
+  const effectiveProxy = resolveIgdbProxyUrl(candidate);
+  if (!effectiveProxy) {
+    showToast('Enter an IGDB Proxy URL first.');
+    return;
+  }
+  showToast('Testing IGDB Proxy…');
+  const health = await checkIgdbProxyHealth(effectiveProxy);
+  showToast(health.ok && health.configured ? `✓ ${health.message}` : `⚠ ${health.message}`);
+}
+
 async function runIgdbSync() {
   const effectiveProxy = resolveIgdbProxyUrl(workspace.igdbProxyUrl);
   if (!effectiveProxy) {
@@ -430,24 +445,39 @@ async function runIgdbSync() {
     render();
     return;
   }
+  if (igdbAbortController) return;
+  igdbAbortController = new AbortController();
   busyMessage = 'Fetching IGDB critic & user ratings…';
   render();
-  const { enriched, review, newLookups } = await enrichLibraryWithIgdb(workspace, reconciled.library, {
-    proxyUrl: effectiveProxy,
-    onProgress: (done, total, title) => {
-      if (done % 5 === 0 || done === total) {
-        busyMessage = `IGDB ratings: ${done}/${total} (${title})`;
-        const banner = document.getElementById('busy-banner');
-        if (banner) banner.textContent = busyMessage;
-      }
-    },
-  });
-  reconciled.library = enriched;
-  reconciled.igdbReview = review;
-  busyMessage = '';
-  await saveWorkspace(workspace);
-  render();
-  showToast(`IGDB sync finished (${newLookups} new lookups, ${review.length} to review).`);
+  try {
+    const { enriched, review, newLookups, aborted, abortedReason } = await enrichLibraryWithIgdb(
+      workspace,
+      reconciled.library,
+      {
+        proxyUrl: effectiveProxy,
+        signal: igdbAbortController.signal,
+        onProgress: (done, total, title) => {
+          if (done % 3 === 0 || done === total) {
+            busyMessage = `IGDB ratings: ${done}/${total} (${title})`;
+            const bannerText = document.getElementById('busy-banner-text');
+            if (bannerText) bannerText.textContent = `⏳ ${busyMessage}`;
+          }
+        },
+      },
+    );
+    reconciled.library = enriched;
+    reconciled.igdbReview = review;
+    await saveWorkspace(workspace);
+    showToast(
+      aborted
+        ? `${abortedReason ?? 'IGDB sync stopped'} (${newLookups} lookups cached).`
+        : `IGDB sync finished (${newLookups} new lookups, ${review.length} to review).`,
+    );
+  } finally {
+    igdbAbortController = null;
+    busyMessage = '';
+    render();
+  }
 }
 
 async function exportWorkbook(mode: WorkbookMode) {
@@ -1418,8 +1448,9 @@ function renderExportTab(): string {
               ? 'Built-in zero-config IGDB proxy is active by default. Leave blank to use the built-in proxy, or enter your own Cloudflare Worker URL to override.'
               : 'Deploy the included <code>packages/igdb-proxy</code> Cloudflare Worker (free tier) once so users get instant IGDB critic & user scores without Twitch developer keys.'
           }</span>
-          <div style="margin-top:0.4rem">
+          <div style="margin-top:0.4rem;display:flex;gap:0.5rem;flex-wrap:wrap">
             <button type="button" class="btn btn-primary btn-sm" id="btn-sync-igdb" ${reconciled.library.length === 0 ? 'disabled' : ''}>★ Enrich with IGDB Ratings</button>
+            <button type="button" class="btn btn-sm" id="btn-test-igdb">🩺 Test Proxy</button>
           </div>
         </div>
 
@@ -1506,7 +1537,15 @@ function render() {
       </header>
 
       <main class="main-content">
-        ${busyMessage ? `<div id="busy-banner" class="card" style="margin-bottom:1rem;border-color:var(--brand)">⏳ ${esc(busyMessage)}</div>` : ''}
+        ${
+          busyMessage
+            ? `<div id="busy-banner" class="card" style="margin-bottom:1rem;border-color:var(--brand);display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap"><span id="busy-banner-text">⏳ ${esc(busyMessage)}</span>${
+                igdbAbortController
+                  ? `<button type="button" class="btn btn-danger btn-sm" id="btn-cancel-busy">⏹ Cancel</button>`
+                  : ''
+              }</div>`
+            : ''
+        }
         ${bodyHtml}
       </main>
 
@@ -1831,6 +1870,10 @@ function wireEvents() {
   });
 
   document.getElementById('btn-sync-igdb')?.addEventListener('click', () => void runIgdbSync());
+  document.getElementById('btn-test-igdb')?.addEventListener('click', () => void testIgdbProxy());
+  document.getElementById('btn-cancel-busy')?.addEventListener('click', () => {
+    igdbAbortController?.abort();
+  });
   document.getElementById('btn-clear-all')?.addEventListener('click', () => openConfirmResetDialog());
 }
 

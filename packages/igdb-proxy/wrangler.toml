@@ -1,7 +1,17 @@
 name = "psnlx-igdb-proxy"
 main = "src/worker.ts"
-compatibility_date = "2025-01-15"
+compatibility_date = "2026-12-23"
+workers_dev = true
 
-# Secrets (set once via `npx wrangler secret put TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`):
+[observability]
+enabled = true
+
+# Optional: restrict browser origins (comma-separated, supports chrome-extension://* / moz-extension://*).
+# Leave unset for wildcard `*` so GitHub Pages, Chrome, Firefox, and local dev all work out-of-the-box.
+# [vars]
+# ALLOWED_ORIGIN = "https://d-shah94.github.io,chrome-extension://*,moz-extension://*"
+
+# Required Secrets (configured via GitHub Actions Secrets or `wrangler secret put`):
 # - TWITCH_CLIENT_ID
 # - TWITCH_CLIENT_SECRET
+

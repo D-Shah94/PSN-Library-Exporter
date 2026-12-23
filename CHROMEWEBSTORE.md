@@ -26,7 +26,7 @@ Works on Chrome, Edge, Firefox Desktop, and Firefox for Android
 How to use it:
 1. Sign in to PlayStation.com in your normal browser.
 2. Click the PSNLX icon and press Open Purchased Library, then start a Quick Sync or Full Scan.
-3. Open your PlayStation Profile Menu -> Order History and scan your orders to attach exact item prices.
+3. Open your PlayStation Profile Menu -> Transaction History and scan your orders to attach exact item prices.
 4. Click Open Interactive Dashboard to browse your collection, check spend analytics, or download your Excel workbook.
 
 Privacy first:

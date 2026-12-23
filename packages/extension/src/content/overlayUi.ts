@@ -203,10 +203,11 @@ export function createOverlayHud(options: {
     }
   `;
 
+  const shortTitle = options.title.replace(/^PSNLX\s*[·:-]?\s*/i, '').trim() || options.title;
   const pill = document.createElement('button');
   pill.type = 'button';
   pill.className = 'pill';
-  pill.textContent = `PSNLX · ${options.title} ▲`;
+  pill.textContent = `PSNLX · ${shortTitle} ▲`;
 
   const card = document.createElement('section');
   card.className = 'card';
@@ -270,7 +271,7 @@ export function createOverlayHud(options: {
     } else if (lastStatus && lastStatus !== 'Ready.') {
       pill.textContent = `PSNLX · ${lastStatus.slice(0, 22)}${lastStatus.length > 22 ? '…' : ''} ▲`;
     } else {
-      pill.textContent = `PSNLX · ${options.title} ▲`;
+      pill.textContent = `PSNLX · ${shortTitle} ▲`;
     }
   };
 

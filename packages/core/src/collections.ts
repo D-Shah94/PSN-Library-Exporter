@@ -53,6 +53,10 @@ const BUILTIN_COLLECTIONS_RAW: Record<string, string[]> = {
     "Marvel's Spider-Man: Miles Morales",
     "Marvel's Spider-Man Remastered",
   ],
+  'NARUTO SHIPPUDEN: Ultimate Ninja STORM Legacy': [
+    'NARUTO SHIPPUDEN: Ultimate Ninja STORM TRILOGY',
+    'NARUTO SHIPPUDEN: Ultimate Ninja STORM 4 ROAD TO BORUTO',
+  ],
 };
 
 export function getBuiltinCollections(): Record<string, string[]> {

@@ -108,13 +108,14 @@ English
 **Visibility**: Public
 **Regions**: All regions
 **Targets**:
-- Chrome Web Store (`release/psnlx-chrome-v9.3.0.zip`)
-- Firefox Add-ons / AMO for Desktop & Firefox Android (`release/psnlx-firefox-v9.3.0.xpi`)
+- Chrome Web Store (`release/psnlx-chrome-v9.4.0.zip`)
+- Firefox Add-ons / AMO for Desktop & Firefox Android (`release/psnlx-firefox-v9.4.0.xpi`)
 
 ## Version History
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
+| 9.4.0 | 2026-12-23 | Auto-hydrated historical ECB FX rates on extension sync and right before Excel export (eliminating "FX?" cells on multi-currency libraries), added Frankfurter mirror fallback & ECB fallback inside Google Sheets GOOGLEFINANCE formulas, split "Bundle: A + B" items inside itemized order breakdowns, prevented Add-on/DLC/In-game-pack weak matches from hijacking base games, resolved "PlayStation Plus Edition" suffixes, added Naruto Storm Legacy to built-in collections, removed trailing empty rows on Excel Library/Editions sheets, and fixed duplicate "PSNLX · PSNLX" mobile pill label. | Draft |
 | 9.3.0 | 2026-12-23 | Fixed multi-account / multi-region switching: prioritized authoritative PSN session country & transaction currency over browser/tile locale, prevented stale cross-account identity leaks, fixed single-page and Sony header-count mismatch "Partial" scan flags, fixed dashboard bridge sync to watch & persist scan completion updates, isolated DD/MM vs MM/DD transaction date parsing per locale, added an in-HUD Region selector (saved per account), and added a 1-click Accounts & Regions reassignment tool in the Dashboard. | Draft |
 | 9.2.0 | 2026-12-22 | Lazy-loaded ExcelJS for ~90% smaller dashboard startup bundle, Order History -> Transaction History orderId deduplication, incomplete-scan guard preventing false Missing flags, resilient PSN identity & first-run full scan detection, Backlog Roulette ("Pick a game"), Platform/Region filters, searchable Transaction History explorer, Hidden Non-Games restore in Review tab, and Light/Dark/System theme switcher. | Draft |
 | 9.1.0 | 2026-12-22 | Added Order History & Order Details support (with clear guidance to Transaction History for full prices), PlayStation Store identity sharing, "Last 3 Months" date filter alert, and improved Firefox Android mobile HUD (bottom-left draggable pill, swipe-down bottom sheet, header Dashboard shortcut). | Draft |

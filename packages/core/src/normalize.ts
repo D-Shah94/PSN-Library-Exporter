@@ -272,6 +272,7 @@ export function baseKey(name: string): string {
 
 export function looseKey(name: string): string {
   let txt = cleanName(name).replace(/\s*[-:]\s*(episode|chapter)\s*\d+.*$/i, '');
+  txt = txt.replace(/\s*[-:]?\s*(playstation\s*plus|ps\s*plus)\s+edition\b/gi, ' ');
   txt = txt.replace(/\b(f2p|free to play|free access|free experience|free edition)\b/gi, ' ');
   let w: string[] = txt.match(/[a-z0-9]+/g) ?? [];
   if (w.length > 1) {

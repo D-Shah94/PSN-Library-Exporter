@@ -346,4 +346,128 @@ describe('reconcile, parsers & workbook round-trip', () => {
     expect(ws.editions[0]!.storeLink).toContain('/en-us/');
     expect(ws.scans[0]!.region).toBe('US');
   });
+
+  it('splits Bundle: A + B inside itemized order details, blocks Add-on bundles from hijacking base games, and resolves PlayStation Plus Editions', () => {
+    const ws = createEmptyWorkspace();
+    mergeLibraryScan(
+      ws,
+      [
+        {
+          name: 'South Park™: The Stick of Truth™',
+          platform: 'PS4',
+          titleId: 'CUSA04768',
+          productId: 'EP0001-CUSA04768',
+          conceptId: '',
+          subscription: 'NONE',
+          storeUrl: '',
+          image: '',
+          region: 'UK',
+          account: 'GamerUK',
+          locale: 'en-gb',
+          tab: 'recently-purchased',
+          reportedTotal: '4',
+          scannedAt: '2026-12-23T00:00:00Z',
+        },
+        {
+          name: 'South Park™: The Fractured But Whole™',
+          platform: 'PS4',
+          titleId: 'CUSA04323',
+          productId: 'EP0001-CUSA04323',
+          conceptId: '',
+          subscription: 'NONE',
+          storeUrl: '',
+          image: '',
+          region: 'UK',
+          account: 'GamerUK',
+          locale: 'en-gb',
+          tab: 'recently-purchased',
+          reportedTotal: '4',
+          scannedAt: '2026-12-23T00:00:00Z',
+        },
+        {
+          name: 'Mortal Kombat 11',
+          platform: 'PS5',
+          titleId: 'PPSA01618',
+          productId: 'EP1018-PPSA01618',
+          conceptId: '',
+          subscription: 'PS_PLUS',
+          storeUrl: '',
+          image: '',
+          region: 'TR',
+          account: 'GamerTR',
+          locale: 'en-tr',
+          tab: 'recently-purchased',
+          reportedTotal: '1',
+          scannedAt: '2026-12-23T00:00:00Z',
+        },
+        {
+          name: 'Call of Duty®: Black Ops 4',
+          platform: 'PS4',
+          titleId: 'CUSA12443',
+          productId: 'EP0002-CUSA12443',
+          conceptId: '',
+          subscription: 'PS_PLUS',
+          storeUrl: '',
+          image: '',
+          region: 'UK',
+          account: 'GamerUK',
+          locale: 'en-gb',
+          tab: 'recently-purchased',
+          reportedTotal: '4',
+          scannedAt: '2026-12-23T00:00:00Z',
+        },
+      ],
+      'test.csv',
+    );
+
+    mergeTransactions(ws, [
+      {
+        dateRaw: '23/06/2021',
+        name: 'Bundle: South Park™ : The Stick of Truth™ + The Fractured but Whole™',
+        amountRaw: '£14.99',
+        orderId: '9001',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerUK',
+        details:
+          'DETAILS | Bundle: South Park™ : The Stick of Truth™ + The Fractured but Whole™ | £14.99 | Total | £14.99',
+      },
+      {
+        dateRaw: '28/09/2022',
+        name: 'Mortal Kombat 11 Ultimate Add-On Bundle',
+        amountRaw: '115,17 TL',
+        orderId: '9002',
+        locale: 'en-tr',
+        region: 'TR',
+        account: 'GamerTR',
+        details: 'DETAILS | Mortal Kombat 11 Ultimate Add-On Bundle | 115,17 TL | Total | 115,17 TL',
+      },
+      {
+        dateRaw: '06/07/2021',
+        name: 'Call of Duty®: Black Ops 4 - PlayStation®Plus Edition',
+        amountRaw: '£0.00',
+        orderId: '9003',
+        locale: 'en-gb',
+        region: 'UK',
+        account: 'GamerUK',
+        details: '',
+      },
+    ]);
+
+    const res = reconcileWorkspace(ws);
+    const sot = res.library.find((g) => g.name.includes('Stick of Truth'))!;
+    const fbw = res.library.find((g) => g.name.includes('Fractured'))!;
+    expect(sot.access).toBe('Purchased');
+    expect(fbw.access).toBe('Purchased');
+    expect(sot.pricePaidOriginal).toBe(7.5);
+    expect(fbw.pricePaidOriginal).toBe(7.5);
+
+    const mk11 = res.library.find((g) => g.name === 'Mortal Kombat 11')!;
+    expect(mk11.access).toBe('PS Plus');
+    expect(mk11.pricePaidOriginal).toBeNull();
+
+    const bo4 = res.library.find((g) => g.name.includes('Black Ops 4'))!;
+    expect(bo4.acquired).toBe('2021-07-06');
+    expect(res.matchReview.filter((r) => r.kind === 'ambiguous')).toHaveLength(0);
+  });
 });

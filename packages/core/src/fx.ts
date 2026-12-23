@@ -1,14 +1,14 @@
 import type { FxRateCache, TransactionRecord } from './types.js';
 import { REGION_CURRENCY } from './normalize.js';
 
-const FRANKFURTER_API = 'https://api.frankfurter.dev/v1';
+const FRANKFURTER_HOSTS = ['https://api.frankfurter.dev/v1', 'https://api.frankfurter.app'] as const;
 
 export function fxKey(from: string, to: string, date: string): string {
   return `${from.toUpperCase()}|${to.toUpperCase()}|${date}`;
 }
 
 /**
- * Looks up a cached FX rate with up to 5 days prior fallback (weekends/holidays)
+ * Looks up a cached FX rate with up to 7 days prior fallback (weekends/holidays)
  * or nearest known date for that currency pair.
  */
 export function lookupFxRate(
@@ -25,10 +25,10 @@ export function lookupFxRate(
   const exact = cache.rates[fxKey(from, to, dateIso)];
   if (exact !== undefined) return exact;
 
-  // Try up to 5 previous calendar days for weekends/bank holidays
+  // Try up to 7 previous calendar days for weekends/bank holidays (e.g. Easter / New Year)
   const baseTime = Date.parse(dateIso);
   if (!Number.isNaN(baseTime)) {
-    for (let offset = 1; offset <= 5; offset++) {
+    for (let offset = 1; offset <= 7; offset++) {
       const prev = new Date(baseTime - offset * 86_400_000).toISOString().slice(0, 10);
       const hit = cache.rates[fxKey(from, to, prev)];
       if (hit !== undefined) return hit;
@@ -62,7 +62,7 @@ export function collectNeededFxPairs(
 
 /**
  * Fetches historical FX rates in efficient date-range batches from Frankfurter (free ECB API, CORS-enabled, zero API keys).
- * Falls back cleanly on network failures or unsupported currencies.
+ * Falls back cleanly across Frankfurter mirror hosts or on network failures.
  */
 export async function hydrateFxRates(
   cache: FxRateCache,
@@ -90,47 +90,56 @@ export async function hydrateFxRates(
     const maxDate = dates[dates.length - 1]!;
     onProgress?.(`Fetching ${from} → ${base} rates (${minDate} to ${maxDate})…`);
 
-    // Shift start back 5 days to guarantee weekend/holiday coverage for earliest date
+    // Shift start back 7 days to guarantee weekend/holiday coverage for earliest date
     const startTs = Date.parse(minDate);
     const queryStart = Number.isNaN(startTs)
       ? minDate
-      : new Date(startTs - 5 * 86_400_000).toISOString().slice(0, 10);
+      : new Date(startTs - 7 * 86_400_000).toISOString().slice(0, 10);
 
-    try {
-      const url = `${FRANKFURTER_API}/${queryStart}..${maxDate}?base=${encodeURIComponent(from)}&symbols=${encodeURIComponent(base)}`;
-      const res = await fetchFn(url);
-      if (!res.ok) continue;
-      const json = (await res.json()) as { rates?: Record<string, Record<string, number>> };
-      const series = json.rates ?? {};
-      const sortedDates = Object.keys(series).sort();
+    let series: Record<string, Record<string, number>> | null = null;
+    for (const host of FRANKFURTER_HOSTS) {
+      try {
+        const param = host.includes('frankfurter.dev') ? 'base' : 'from';
+        const symParam = host.includes('frankfurter.dev') ? 'symbols' : 'to';
+        const url = `${host}/${queryStart}..${maxDate}?${param}=${encodeURIComponent(from)}&${symParam}=${encodeURIComponent(base)}`;
+        const res = await fetchFn(url);
+        if (!res.ok) continue;
+        const json = (await res.json()) as { rates?: Record<string, Record<string, number>> };
+        if (json.rates && Object.keys(json.rates).length > 0) {
+          series = json.rates;
+          break;
+        }
+      } catch {
+        // Try next mirror host
+      }
+    }
+    if (!series) continue;
 
-      for (const d of sortedDates) {
-        const rate = series[d]?.[base];
-        if (typeof rate === 'number' && rate > 0) {
-          cache.rates[fxKey(from, base, d)] = rate;
+    const sortedDates = Object.keys(series).sort();
+    for (const d of sortedDates) {
+      const rate = series[d]?.[base];
+      if (typeof rate === 'number' && rate > 0) {
+        cache.rates[fxKey(from, base, d)] = rate;
+      }
+    }
+
+    // Backfill exact requested dates from nearest preceding ECB business day
+    for (const wanted of dates) {
+      if (lookupFxRate(cache, from, base, wanted) !== null) {
+        fetched++;
+        continue;
+      }
+      let nearest: number | null = null;
+      for (let i = sortedDates.length - 1; i >= 0; i--) {
+        if (sortedDates[i]! <= wanted) {
+          nearest = series[sortedDates[i]!]?.[base] ?? null;
+          break;
         }
       }
-
-      // Backfill exact requested dates from nearest preceding ECB business day
-      for (const wanted of dates) {
-        if (lookupFxRate(cache, from, base, wanted) !== null) {
-          fetched++;
-          continue;
-        }
-        let nearest: number | null = null;
-        for (let i = sortedDates.length - 1; i >= 0; i--) {
-          if (sortedDates[i]! <= wanted) {
-            nearest = series[sortedDates[i]!]?.[base] ?? null;
-            break;
-          }
-        }
-        if (nearest !== null) {
-          cache.rates[fxKey(from, base, wanted)] = nearest;
-          fetched++;
-        }
+      if (nearest !== null) {
+        cache.rates[fxKey(from, base, wanted)] = nearest;
+        fetched++;
       }
-    } catch {
-      // Offline or unsupported currency: continue gracefully
     }
   }
 

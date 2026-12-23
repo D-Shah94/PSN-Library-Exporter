@@ -2,6 +2,7 @@ import './styles.css';
 import {
   ALL_TYPES,
   baseKey,
+  collectNeededFxPairs,
   collKey,
   createEmptyWorkspace,
   CURRENCY_SYMBOL,
@@ -393,6 +394,12 @@ async function handleImportedFiles(files: FileList | File[]) {
   }
 }
 
+function hasMissingFxRates(): boolean {
+  const base = reconciled.baseCurrency;
+  const pairs = collectNeededFxPairs(reconciled.transactions, base);
+  return pairs.some((p) => lookupFxRate(workspace.fxCache, p.currency, base, p.date) === null);
+}
+
 async function refreshFx(silent = false) {
   const base = reconciled.baseCurrency;
   if (!silent) {
@@ -401,7 +408,9 @@ async function refreshFx(silent = false) {
   }
   const res = await hydrateFxRates(workspace.fxCache, reconciled.transactions, base);
   busyMessage = '';
-  await recomputeAndSave(true);
+  if (res.fetched > 0 || !silent) {
+    await recomputeAndSave(true);
+  }
   if (!silent) {
     showToast(
       res.missing === 0
@@ -439,9 +448,17 @@ async function runIgdbSync() {
 }
 
 async function exportWorkbook(mode: WorkbookMode) {
-  busyMessage = 'Building your Excel workbook…';
-  render();
   try {
+    if (hasMissingFxRates()) {
+      busyMessage = `Fetching historical ECB exchange rates to ${reconciled.baseCurrency}…`;
+      render();
+      const fxRes = await hydrateFxRates(workspace.fxCache, reconciled.transactions, reconciled.baseCurrency);
+      if (fxRes.fetched > 0) {
+        await recomputeAndSave(true);
+      }
+    }
+    busyMessage = 'Building your Excel workbook…';
+    render();
     const { buildWorkbookBuffer } = await import('@psnlx/core/excel');
     const bytes = await buildWorkbookBuffer(workspace, reconciled, { mode });
     const today = new Date().toISOString().slice(0, 10);
@@ -1824,12 +1841,18 @@ async function boot() {
   if (syncedNew > 0) {
     showToast(`Synced ${syncedNew} new items from your PlayStation scan!`);
   }
+  if (hasMissingFxRates()) {
+    void refreshFx(true);
+  }
 
   watchExtensionCaptures(async () => {
     const res = await loadWorkspace();
     workspace = res.workspace;
     await recomputeAndSave(false);
     if (res.syncedNew > 0) showToast(`Synced ${res.syncedNew} new items from PlayStation!`);
+    if (hasMissingFxRates()) {
+      void refreshFx(true);
+    }
   });
 }
 

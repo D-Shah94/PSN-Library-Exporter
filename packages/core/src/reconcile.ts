@@ -1004,14 +1004,40 @@ export function reconcileWorkspace(ws: PersistedWorkspace): ReconcileResult {
   const evidence = new Map<string, EvidenceEntry[]>();
   const ambiguous: Array<{ itemName: string; tx: TransactionRecord; why: string }> = [];
 
+  const nonGameTxCats = new Set([
+    'Subscription',
+    'Wallet top-up',
+    'Add-on',
+    'In-game item / pack',
+    'Theme',
+    'Avatar',
+    'Soundtrack',
+    'Demo',
+    'Extra',
+  ]);
+
   for (const t of allTx) {
     t.refund = /^refund for\s/i.test(str(t.name));
     const eff = str(t.name).replace(/^refund for\s+/i, '');
     t.breakdown = t.details ? parseOrderDetails(t.details, t.amount) : [];
-    const rawItems: Array<[string, number | null]> =
-      t.breakdown.length > 0
-        ? t.breakdown.map(([n, v]) => [n, v])
-        : (eff ? splitBasket(eff, idx.known) : []).map((n) => [n, null]);
+    let rawItems: Array<[string, number | null]>;
+    if (t.breakdown.length > 0) {
+      rawItems = [];
+      for (const [n, v] of t.breakdown) {
+        const ck0 = collKey(n);
+        if (!(ck0 in collections) && idx.resolve(n, t.region).gid === null) {
+          const split = splitItem(n);
+          if (split.length > 1) {
+            const share = v / split.length;
+            for (const p of split) rawItems.push([p, share]);
+            continue;
+          }
+        }
+        rawItems.push([n, v]);
+      }
+    } else {
+      rawItems = (eff ? splitBasket(eff, idx.known) : []).map((n) => [n, null]);
+    }
     t.items = rawItems.map(([n]) => n);
     t.basket = rawItems.length > 1;
 
@@ -1034,9 +1060,27 @@ export function reconcileWorkspace(ws: PersistedWorkspace): ReconcileResult {
             ? 'Paid'
             : 'Bundle / basket split (est.)';
 
-      const { gid, how } = idx.resolve(itemName, t.region);
+      const itemCat = classifyTxName(itemName);
       const ck = collKey(itemName);
-      if (!gid && how === 'none' && ck in collections) {
+      if (itemCat === 'Subscription' || itemCat === 'Wallet top-up') {
+        continue;
+      }
+
+      const isKnownCollection = ck in collections;
+      const resolved = idx.resolve(itemName, t.region);
+      let { gid, how } = resolved;
+
+      // Never let an Add-on / DLC / In-game Pack / Theme / Soundtrack weak-match a base Game
+      // (while preserving exact matches like "Gems of War" and loose episodic matches like "- Episode 1")
+      if (gid && nonGameTxCats.has(itemCat) && !isKnownCollection) {
+        const gType = typeByGid.get(gid);
+        if (how === 'weak' && gType === 'Game') {
+          gid = null;
+          how = 'none';
+        }
+      }
+
+      if (!gid && how === 'none' && isKnownCollection) {
         const comps = collections[ck]!;
         let hit = 0;
         for (const c of comps) {
@@ -1159,7 +1203,7 @@ export function reconcileWorkspace(ws: PersistedWorkspace): ReconcileResult {
     const dated = evid
       .filter((e) => e.tx.date && e.tx.category !== 'Subscription' && e.tx.category !== 'Refund')
       .sort((a, b) => a.tx.date.localeCompare(b.tx.date));
-    const paid = dated.filter((e) => (e.tx.amount ?? 0) > 0);
+    const paid = dated.filter((e) => (e.tx.amount ?? 0) * e.frac > 0.005);
     const u = userOf(eds) ?? {};
 
     const pList = plainTrophies.get(gid) ?? [];

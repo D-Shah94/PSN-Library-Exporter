@@ -117,7 +117,11 @@ export function classifyTxName(name: string): string {
   if (/wallet|top-?up|funds/.test(n)) return 'Wallet top-up';
   const t = classifyLibrary(name);
   if (t !== 'Game') return t;
-  if (/currency|credits|coins|gems|\bpoints\b|\bpack\b|bundle|booster|starter|ticket|outfit|skin/.test(n)) {
+  if (
+    /\b\d[\d,.]*\s*(?:currency|credits|coins|gems|points|v-?bucks)\b|\b(?:in-game|currency|booster|starter|ticket|outfit|skin|pack)\b|\b(?:add-?on|unlock|cosmetic|weapon|character)\s+bundle\b/.test(
+      n,
+    )
+  ) {
     return 'In-game item / pack';
   }
   if (/season pass|expansion|episode|chapter|\bdlc\b/.test(n)) return 'Add-on';

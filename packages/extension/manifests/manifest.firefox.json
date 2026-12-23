@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PSNLX — Unofficial PlayStation Library Exporter",
-  "version": "9.3.0",
+  "version": "9.4.0",
   "description": "Export your PlayStation game library and transaction history privately on Firefox Desktop & Android into an interactive dashboard and Excel workbook.",
   "browser_specific_settings": {
     "gecko": {

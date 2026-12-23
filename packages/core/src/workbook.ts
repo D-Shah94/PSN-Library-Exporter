@@ -124,12 +124,13 @@ export async function buildWorkbookBuffer(
     let val: ExcelJS.CellValue;
     if (mode === 'google-sheets') {
       const pair = `"CURRENCY:${p.currency}${base}"`;
+      const day3 = `INDEX(GOOGLEFINANCE(${pair},"price",B${r}-3),2,2)`;
+      const tail = rate !== null ? `IFERROR(${day3},${rate})` : day3;
       val = {
         formula:
           `IFERROR(INDEX(GOOGLEFINANCE(${pair},"price",B${r}-0),2,2),` +
           `IFERROR(INDEX(GOOGLEFINANCE(${pair},"price",B${r}-1),2,2),` +
-          `IFERROR(INDEX(GOOGLEFINANCE(${pair},"price",B${r}-2),2,2),` +
-          `INDEX(GOOGLEFINANCE(${pair},"price",B${r}-3),2,2))))`,
+          `IFERROR(INDEX(GOOGLEFINANCE(${pair},"price",B${r}-2),2,2),${tail})))`,
         result: rate ?? undefined,
       };
     } else {
@@ -331,10 +332,12 @@ export async function buildWorkbookBuffer(
       };
     }
   };
-  const dvEnd = Math.min(libCount + 50, libLast);
-  addListDv(libWs, 'E', dvEnd, STATUSES);
-  addListDv(libWs, 'F', dvEnd, PRIORITIES);
-  addListDv(libWs, 'J', dvEnd, ['Yes']);
+  const dvEnd = libCount + 1;
+  if (dvEnd >= 2) {
+    addListDv(libWs, 'E', dvEnd, STATUSES);
+    addListDv(libWs, 'F', dvEnd, PRIORITIES);
+    addListDv(libWs, 'J', dvEnd, ['Yes']);
+  }
 
   libWs.addConditionalFormatting({
     ref: `E2:E${libLast}`,
@@ -418,7 +421,9 @@ export async function buildWorkbookBuffer(
   edWs.getColumn(12).hidden = true;
   edWs.getColumn(15).hidden = true;
   edWs.autoFilter = `A1:O${result.mergedEditions.length + 1}`;
-  addListDv(edWs, 'C', result.mergedEditions.length + 25, ALL_TYPES);
+  if (result.mergedEditions.length > 0) {
+    addListDv(edWs, 'C', result.mergedEditions.length + 1, ALL_TYPES);
+  }
 
   // ---- Match review sheet -----------------------------------------------------------
   rvWs.addRow([

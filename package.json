@@ -1,6 +1,6 @@
 {
   "name": "psn-library-exporter",
-  "version": "9.3.0",
+  "version": "9.4.0",
   "private": true,
   "description": "Local-first, privacy-preserving PlayStation library & transaction exporter — Cross-browser extension (Chrome, Firefox Desktop & Android) + interactive dashboard PWA",
   "type": "module",

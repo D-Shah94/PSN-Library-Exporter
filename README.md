@@ -34,10 +34,10 @@ A **zero-password, 100% local** browser extension and interactive web app that t
 ### Option B — Full PlayStation Extension on Android (Before AMO Store Submission)
 Standard Firefox for Android (Release) only allows Mozilla-signed `.xpi` files. To test the unsigned pre-release `.xpi` directly on your phone today without a PC:
 1. Install **Firefox Nightly for Developers** from the Google Play Store.
-2. On your phone, download `psnlx-firefox-v9.3.0.xpi` from the latest [GitHub Release](https://github.com/D-Shah94/PSN-Library-Exporter/releases).
+2. On your phone, download `psnlx-firefox-v9.4.0.xpi` from the latest [GitHub Release](https://github.com/D-Shah94/PSN-Library-Exporter/releases).
 3. In Firefox Nightly, navigate to `about:config`, search for `xpinstall.signatures.required`, and toggle it to **`false`**.
 4. Open **Settings → About Firefox Nightly** and tap the **Firefox logo 5 times** to unlock the Debug menu.
-5. Go back to **Settings** → tap **Install extension from file** → pick `psnlx-firefox-v9.3.0.xpi` → tap **Add**.
+5. Go back to **Settings** → tap **Install extension from file** → pick `psnlx-firefox-v9.4.0.xpi` → tap **Add**.
 6. Visit `https://library.playstation.com/recently-purchased`, sign in, and use the bottom-left pill / bottom sheet (including the Region dropdown if scanning a secondary-region account) or tap **⋮ → Extensions → PSNLX**.
 
 *(Once signed on Firefox Add-ons / AMO—either public or self-distributed unlisted—the signed `.xpi` installs directly on regular Firefox for Android too.)*

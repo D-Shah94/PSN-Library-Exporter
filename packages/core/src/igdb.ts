@@ -10,6 +10,21 @@ import { similarityRatio, splitPlatforms } from './normalize.js';
 export const IGDB_CACHE_DAYS = 45;
 const IGDB_CACHE_MS = IGDB_CACHE_DAYS * 86_400_000;
 
+/**
+ * Default read-only IGDB metadata proxy URL (deployed from `packages/igdb-proxy`).
+ * Leave empty until deployed; once populated, both new and existing workspaces fall back to it automatically.
+ */
+export const DEFAULT_IGDB_PROXY_URL = '';
+
+export function resolveIgdbProxyUrl(
+  explicitUrl?: string,
+  workspaceUrl?: string,
+  defaultUrl: string = DEFAULT_IGDB_PROXY_URL,
+): string {
+  return (explicitUrl?.trim() || workspaceUrl?.trim() || defaultUrl.trim()).replace(/\/+$/, '');
+}
+
+
 export const IGDB_PLATFORM_IDS: Record<string, number> = {
   PS3: 9,
   PS4: 48,
@@ -192,7 +207,7 @@ export async function enrichLibraryWithIgdb(
   library: LibraryGame[],
   options: EnrichIgdbOptions = {},
 ): Promise<{ enriched: LibraryGame[]; review: IgdbReviewItem[]; newLookups: number }> {
-  const proxy = (options.proxyUrl ?? ws.igdbProxyUrl ?? '').replace(/\/+$/, '');
+  const proxy = resolveIgdbProxyUrl(options.proxyUrl, ws.igdbProxyUrl);
   const offline = Boolean(options.offlineOnly || !proxy);
   const fetchFn = options.fetchFn ?? fetch;
   const review: IgdbReviewItem[] = [];

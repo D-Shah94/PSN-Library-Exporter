@@ -6,6 +6,7 @@ import {
   collKey,
   createEmptyWorkspace,
   CURRENCY_SYMBOL,
+  DEFAULT_IGDB_PROXY_URL,
   detectCsvKind,
   enrichLibraryWithIgdb,
   formatMoney,
@@ -24,6 +25,7 @@ import {
   reassignAccountRegion,
   reconcileWorkspace,
   REGION_CURRENCY,
+  resolveIgdbProxyUrl,
   serializeWorkspaceBackup,
   STATUSES,
   toCsv,
@@ -421,7 +423,8 @@ async function refreshFx(silent = false) {
 }
 
 async function runIgdbSync() {
-  if (!workspace.igdbProxyUrl.trim()) {
+  const effectiveProxy = resolveIgdbProxyUrl(workspace.igdbProxyUrl);
+  if (!effectiveProxy) {
     showToast('Add your IGDB Proxy URL in Export & Settings first.');
     activeTab = 'export';
     render();
@@ -430,7 +433,7 @@ async function runIgdbSync() {
   busyMessage = 'Fetching IGDB critic & user ratings…';
   render();
   const { enriched, review, newLookups } = await enrichLibraryWithIgdb(workspace, reconciled.library, {
-    proxyUrl: workspace.igdbProxyUrl,
+    proxyUrl: effectiveProxy,
     onProgress: (done, total, title) => {
       if (done % 5 === 0 || done === total) {
         busyMessage = `IGDB ratings: ${done}/${total} (${title})`;
@@ -1409,8 +1412,12 @@ function renderExportTab(): string {
 
         <div class="field-group" style="margin-top:1rem">
           <label for="s-igdb-proxy">IGDB Ratings Proxy URL (Zero-Config Ratings)</label>
-          <input id="s-igdb-proxy" class="input" type="url" value="${esc(workspace.igdbProxyUrl)}" placeholder="https://psnlx-igdb-proxy.your-subdomain.workers.dev" />
-          <span class="small muted">Deploy the included <code>packages/igdb-proxy</code> Cloudflare Worker (free tier) once so users get instant IGDB critic & user scores without Twitch developer keys.</span>
+          <input id="s-igdb-proxy" class="input" type="url" value="${esc(workspace.igdbProxyUrl)}" placeholder="${esc(DEFAULT_IGDB_PROXY_URL || 'https://psnlx-igdb-proxy.your-subdomain.workers.dev')}" />
+          <span class="small muted">${
+            DEFAULT_IGDB_PROXY_URL
+              ? 'Built-in zero-config IGDB proxy is active by default. Leave blank to use the built-in proxy, or enter your own Cloudflare Worker URL to override.'
+              : 'Deploy the included <code>packages/igdb-proxy</code> Cloudflare Worker (free tier) once so users get instant IGDB critic & user scores without Twitch developer keys.'
+          }</span>
           <div style="margin-top:0.4rem">
             <button type="button" class="btn btn-primary btn-sm" id="btn-sync-igdb" ${reconciled.library.length === 0 ? 'disabled' : ''}>★ Enrich with IGDB Ratings</button>
           </div>

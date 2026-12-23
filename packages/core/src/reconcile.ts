@@ -45,6 +45,7 @@ import {
 import { parseOrderDetails } from './parsers.js';
 import { redactPii, str } from './redact.js';
 import { lookupFxRate } from './fx.js';
+import { DEFAULT_IGDB_PROXY_URL } from './igdb.js';
 
 export function emptyOverrides(): UserOverrides {
   return {
@@ -61,7 +62,7 @@ export function createEmptyWorkspace(): PersistedWorkspace {
     version: 9,
     updatedAt: new Date().toISOString(),
     baseCurrency: '',
-    igdbProxyUrl: '',
+    igdbProxyUrl: DEFAULT_IGDB_PROXY_URL,
     editions: [],
     transactions: [],
     legacyTransactions: [],

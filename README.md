@@ -93,6 +93,6 @@ pnpm dev:web
 
 ### Automated Deployments & Store Publishing
 - **Web Dashboard PWA (GitHub Pages):** Deployed automatically via `.github/workflows/deploy-web.yml` on push to `main`.
-- **Zero-Config IGDB Ratings Proxy (Cloudflare Workers):** See [packages/igdb-proxy/README.md](packages/igdb-proxy/README.md) or add `CLOUDFLARE_API_TOKEN`, `TWITCH_CLIENT_ID`, and `TWITCH_CLIENT_SECRET` to GitHub Actions Secrets for automatic deploys via `.github/workflows/deploy-igdb-proxy.yml`.
+- **Zero-Config IGDB Ratings Proxy (Cloudflare Workers):** See [packages/igdb-proxy/README.md](packages/igdb-proxy/README.md) or add `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TWITCH_CLIENT_ID`, and `TWITCH_CLIENT_SECRET` to GitHub Actions Secrets for automatic deploys via `.github/workflows/deploy-igdb-proxy.yml`.
 - **Extension Release Archives:** Tagging `v*` triggers `.github/workflows/release-extension.yml` to build and attach Chrome `.zip` and Firefox `.xpi` files to the GitHub Release.
 - **Store Listing & Submission Checklist:** See [CHROMEWEBSTORE.md](CHROMEWEBSTORE.md).

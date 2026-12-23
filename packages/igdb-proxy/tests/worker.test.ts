@@ -81,4 +81,40 @@ describe('igdb-proxy Cloudflare Worker', () => {
     const batchJson = (await batch.json()) as { results: Array<{ id: number }> };
     expect(batchJson.results).toHaveLength(1);
   });
+
+  it('supports comma-separated ALLOWED_ORIGIN allowlists including extension wildcard prefixes', async () => {
+    const restrictedEnv: Env = {
+      ...mockEnv,
+      ALLOWED_ORIGIN: 'https://d-shah94.github.io, chrome-extension://*, moz-extension://*',
+    };
+
+    const allowedWeb = await handleRequest(
+      new Request('https://proxy.example/health', {
+        headers: { Origin: 'https://d-shah94.github.io' },
+      }),
+      restrictedEnv,
+    );
+    expect(allowedWeb.headers.get('Access-Control-Allow-Origin')).toBe('https://d-shah94.github.io');
+    expect(allowedWeb.headers.get('Vary')).toBe('Origin');
+
+    const allowedExt = await handleRequest(
+      new Request('https://proxy.example/search', {
+        method: 'OPTIONS',
+        headers: { Origin: 'moz-extension://1234-5678' },
+      }),
+      restrictedEnv,
+    );
+    expect(allowedExt.status).toBe(204);
+    expect(allowedExt.headers.get('Access-Control-Allow-Origin')).toBe('moz-extension://1234-5678');
+
+    const denied = await handleRequest(
+      new Request('https://proxy.example/health', {
+        headers: { Origin: 'https://evil.example' },
+      }),
+      restrictedEnv,
+    );
+    expect(denied.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(denied.headers.get('Vary')).toBe('Origin');
+  });
 });
+

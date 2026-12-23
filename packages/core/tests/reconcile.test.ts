@@ -9,6 +9,7 @@ import {
   parsePsnpHtml,
   reassignAccountRegion,
   reconcileWorkspace,
+  resolveIgdbProxyUrl,
 } from '../src/index.js';
 import { buildWorkbookBuffer, importPreviousWorkbook } from '../src/excel.js';
 
@@ -231,6 +232,14 @@ describe('reconcile, parsers & workbook round-trip', () => {
 
     const withoutHint = chooseIgdbCandidate(cands, 'Resident Evil 4', 'PS4');
     expect(withoutHint.label).toBe('Check');
+
+    // Empty-string persisted workspace URL must still fall back to defaultUrl cleanly
+    expect(resolveIgdbProxyUrl('', '', 'https://psnlx-igdb-proxy.example.workers.dev/')).toBe(
+      'https://psnlx-igdb-proxy.example.workers.dev',
+    );
+    expect(resolveIgdbProxyUrl('   ', 'https://custom.workers.dev/', 'https://default.workers.dev')).toBe(
+      'https://custom.workers.dev',
+    );
   });
 
   it('upgrades unpriced Order History placeholders when priced Transaction History arrives for the same Order ID', () => {

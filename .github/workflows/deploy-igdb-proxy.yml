@@ -6,10 +6,20 @@ on:
     branches: [main]
     paths:
       - 'packages/igdb-proxy/**'
+      - '.github/workflows/deploy-igdb-proxy.yml'
+
+concurrency:
+  group: deploy-igdb-proxy
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      HAS_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+      HAS_CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+      HAS_TWITCH_ID: ${{ secrets.TWITCH_CLIENT_ID != '' }}
+      HAS_TWITCH_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -19,16 +29,39 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @psnlx/igdb-proxy test
-      - name: Deploy Cloudflare Worker (when CLOUDFLARE_API_TOKEN is set)
-        if: ${{ env.HAS_CF != '' }}
-        uses: cloudflare/wrangler-action@v3
+      - name: Check required Cloudflare secrets
+        if: ${{ env.HAS_CF_TOKEN != 'true' || env.HAS_CF_ACCOUNT != 'true' }}
+        run: |
+          missing=""
+          [ "$HAS_CF_TOKEN" != "true" ] && missing="${missing} CLOUDFLARE_API_TOKEN"
+          [ "$HAS_CF_ACCOUNT" != "true" ] && missing="${missing} CLOUDFLARE_ACCOUNT_ID"
+          [ "$HAS_TWITCH_ID" != "true" ] && missing="${missing} TWITCH_CLIENT_ID"
+          [ "$HAS_TWITCH_SECRET" != "true" ] && missing="${missing} TWITCH_CLIENT_SECRET"
+          echo "::notice::Skipping Cloudflare Worker deploy — missing GitHub Actions secret(s):${missing}. Add them under Settings → Secrets and variables → Actions, then re-run this workflow."
+      - name: Deploy Cloudflare Worker (with Twitch secrets)
+        if: ${{ env.HAS_CF_TOKEN == 'true' && env.HAS_CF_ACCOUNT == 'true' && env.HAS_TWITCH_ID == 'true' && env.HAS_TWITCH_SECRET == 'true' }}
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: packages/igdb-proxy
+          packageManager: pnpm
           secrets: |
             TWITCH_CLIENT_ID
             TWITCH_CLIENT_SECRET
         env:
-          HAS_CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
           TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+      - name: Deploy Cloudflare Worker (without syncing Twitch secrets)
+        if: ${{ env.HAS_CF_TOKEN == 'true' && env.HAS_CF_ACCOUNT == 'true' && (env.HAS_TWITCH_ID != 'true' || env.HAS_TWITCH_SECRET != 'true') }}
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: packages/igdb-proxy
+          packageManager: pnpm
+      - name: Remind about Twitch secrets when omitted
+        if: ${{ env.HAS_CF_TOKEN == 'true' && env.HAS_CF_ACCOUNT == 'true' && (env.HAS_TWITCH_ID != 'true' || env.HAS_TWITCH_SECRET != 'true') }}
+        run: |
+          echo "::warning::Worker deployed without syncing TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET. Add both secrets in GitHub Actions (or Cloudflare Dashboard → Worker Settings → Variables and Secrets) so /search returns live IGDB results."
+

@@ -17,17 +17,53 @@ async function sendToActiveTab(msg: PanelToContentMessage): Promise<{ ok: boolea
   }
 }
 
+async function refreshActiveTabContext(): Promise<void> {
+  const ctxEl = document.getElementById('context-bar');
+  const step1Card = document.getElementById('step-lib-card');
+  const step2Card = document.getElementById('step-tx-card');
+  if (!ctxEl) return;
+  try {
+    const [tab] = await extApi.tabs.query({ active: true, currentWindow: true });
+    const url = tab?.url ?? '';
+    step1Card?.classList.remove('active-page');
+    step2Card?.classList.remove('active-page');
+    if (url.startsWith('https://library.playstation.com/')) {
+      step1Card?.classList.add('active-page');
+      ctxEl.textContent = '✓ You are on PlayStation Library — tap Quick Sync or Full Scan below (or use the floating pill on the page).';
+    } else if (url.startsWith('https://store.playstation.com/') || url.startsWith('https://checkout.playstation.com/')) {
+      step2Card?.classList.add('active-page');
+      ctxEl.textContent = '✓ On PlayStation Store — open Profile Icon → Transaction History, then tap Quick Sync or Full History.';
+    } else {
+      ctxEl.textContent = 'Step 1: Open Purchased Library · Step 2: Capture Prices · Step 3: Export Excel.';
+    }
+  } catch {
+    // Ignore tabs query errors on restricted pages
+  }
+}
+
 async function refreshSummary(): Promise<void> {
   const libMap = await storageGet<Record<string, unknown>>(STORAGE_KEYS.lib, {});
   const txMap = await storageGet<Record<string, unknown>>(STORAGE_KEYS.tx, {});
   const trophies = await storageGet<unknown[]>(STORAGE_KEYS.trophies, []);
   const status = await storageGet<LiveScanStatus | null>(STORAGE_KEYS.scanStatus, null);
 
+  const libN = Object.keys(libMap).length;
+  const txN = Object.keys(txMap).length;
+  const trN = Array.isArray(trophies) ? trophies.length : 0;
+
+  const step1Badge = document.getElementById('step1-badge');
+  if (step1Badge) {
+    step1Badge.textContent = libN > 0 ? `✓ ${libN} captured` : 'Not scanned';
+    step1Badge.classList.toggle('done', libN > 0);
+  }
+  const step2Badge = document.getElementById('step2-badge');
+  if (step2Badge) {
+    step2Badge.textContent = txN > 0 ? `✓ ${txN} orders` : 'Optional';
+    step2Badge.classList.toggle('done', txN > 0);
+  }
+
   const summaryEl = document.getElementById('summary-line');
   if (summaryEl) {
-    const libN = Object.keys(libMap).length;
-    const txN = Object.keys(txMap).length;
-    const trN = Array.isArray(trophies) ? trophies.length : 0;
     summaryEl.textContent = `${libN} library titles · ${txN} orders${trN ? ` · ${trN} trophy lists` : ''} stored locally.`;
   }
 
@@ -66,6 +102,7 @@ async function refreshSummary(): Promise<void> {
   } else if (liveBox) {
     liveBox.hidden = true;
   }
+  void refreshActiveTabContext();
 }
 
 function setExtraMsg(text: string) {

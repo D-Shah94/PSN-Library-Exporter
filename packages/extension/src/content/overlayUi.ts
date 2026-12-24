@@ -60,68 +60,72 @@ export function createOverlayHud(options: {
       display: none;
       align-items: center;
       gap: 7px;
-      background: rgba(11, 30, 58, 0.95);
+      background: rgba(11, 30, 58, 0.94);
       color: #fff;
-      border: 1px solid #3560a0;
+      border: 1px solid #4da3ff;
       border-radius: 999px;
-      padding: 9px 14px;
+      padding: 9px 15px;
       min-height: 44px;
       max-width: calc(100vw - 24px);
       font-size: 13px;
       font-weight: 700;
-      box-shadow: 0 6px 22px rgba(0,0,0,0.45);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
       cursor: pointer;
       touch-action: none;
-      backdrop-filter: blur(6px);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
     }
     .pill.show { display: inline-flex; }
     .card {
       position: fixed;
       right: 14px;
       bottom: 14px;
-      width: 324px;
+      width: 330px;
       max-width: calc(100vw - 24px);
       max-height: 76dvh;
       display: flex;
       flex-direction: column;
-      background: #0b1e3a;
+      background: rgba(11, 28, 54, 0.97);
       color: #f0f6ff;
-      border: 1px solid #2a4d82;
-      border-radius: 14px;
-      box-shadow: 0 10px 34px rgba(0,0,0,0.52);
+      border: 1px solid #2b5088;
+      border-top: 3px solid #4da3ff;
+      border-radius: 15px;
+      box-shadow: 0 14px 38px rgba(0, 0, 0, 0.56);
       overflow: hidden;
       font-size: 13px;
-      line-height: 1.4;
+      line-height: 1.42;
       user-select: none;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
     }
     .card.hidden { display: none; }
     .sheet-handle {
       display: none;
-      width: 38px;
+      width: 40px;
       height: 4px;
       border-radius: 999px;
-      background: #3e649c;
-      margin: 6px auto 0;
+      background: #4b74b0;
+      margin: 7px auto 0;
     }
     .hd {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 9px 12px;
-      background: #08162c;
-      border-bottom: 1px solid #234272;
+      padding: 10px 12px;
+      background: rgba(7, 19, 38, 0.92);
+      border-bottom: 1px solid #223f6e;
       cursor: grab;
       touch-action: none;
       flex: none;
     }
     .hd:active { cursor: grabbing; }
     .hd-actions { display: flex; align-items: center; gap: 6px; }
-    .hd-title { font-weight: 700; font-size: 13.5px; }
-    .hd-sub { font-size: 11px; color: #8fb4e8; }
+    .hd-title { font-weight: 800; font-size: 13.5px; letter-spacing: -0.01em; }
+    .hd-sub { font-size: 11px; color: #90b6ec; }
     .icon-btn {
-      background: #132a4f;
-      border: 1px solid #2e5389;
+      background: #142c54;
+      border: 1px solid #2f5690;
       color: #e4f0ff;
       border-radius: 8px;
       min-width: 34px;
@@ -134,8 +138,9 @@ export function createOverlayHud(options: {
       align-items: center;
       justify-content: center;
     }
+    .icon-btn:hover { background: #1d3c6e; }
     .bd {
-      padding: 10px 12px 12px;
+      padding: 11px 12px 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -145,11 +150,11 @@ export function createOverlayHud(options: {
     .ident-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
     .ident { font-weight: 700; color: #8ad0ff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; }
     .region-sel {
-      background: #132a4f;
+      background: #142c54;
       color: #f0f6ff;
-      border: 1px solid #3560a0;
-      border-radius: 6px;
-      padding: 3px 6px;
+      border: 1px solid #3c6ab0;
+      border-radius: 7px;
+      padding: 3px 7px;
       font-size: 11.5px;
       font-weight: 700;
       min-height: 28px;
@@ -157,9 +162,9 @@ export function createOverlayHud(options: {
       flex: none;
     }
     .region-note { font-size: 11px; color: #b7d2f7; display: none; margin-top: -4px; }
-    .bar { display: none; height: 5px; background: #1e3860; border-radius: 999px; overflow: hidden; }
+    .bar { display: none; height: 6px; background: #1c365e; border-radius: 999px; overflow: hidden; }
     .bar.show { display: block; }
-    .bar-fill { height: 100%; width: 0%; background: #3898ff; transition: width 0.25s ease; }
+    .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #3898ff, #4ade80); transition: width 0.25s ease; }
     .status { font-size: 12.5px; color: #fff; word-break: break-word; }
     .sub { font-size: 11.5px; color: #ffd97d; word-break: break-word; display: none; }
     .btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -167,7 +172,7 @@ export function createOverlayHud(options: {
       flex: 1 1 auto;
       min-height: 36px;
       padding: 6px 10px;
-      border-radius: 8px;
+      border-radius: 9px;
       border: 1px solid #355a92;
       background: #17335c;
       color: #fff;
@@ -177,7 +182,7 @@ export function createOverlayHud(options: {
       touch-action: manipulation;
     }
     .btn:hover { filter: brightness(1.12); }
-    .btn.primary { background: #1a8f50; border-color: #20a75e; }
+    .btn.primary { background: #138a4c; border-color: #1ea860; }
     .btn.warn { background: #c47a0e; border-color: #de8f1a; }
     .btn.danger { background: #b83227; border-color: #d64034; }
 

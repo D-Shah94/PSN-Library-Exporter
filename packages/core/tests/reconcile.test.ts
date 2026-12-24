@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import ExcelJS from 'exceljs';
 import {
   checkIgdbProxyHealth,
   chooseIgdbCandidate,
@@ -215,6 +216,47 @@ describe('reconcile, parsers & workbook round-trip', () => {
     const reconciledWithMeta = reconcileWorkspace(ws);
     const xlsxBuf = await buildWorkbookBuffer(ws, reconciledWithMeta, { mode: 'universal' });
     expect(xlsxBuf.byteLength).toBeGreaterThan(5000);
+
+    // Inspect redesigned workbook formatting & executive dashboard structure
+    const inspectWb = new ExcelJS.Workbook();
+    await inspectWb.xlsx.load(xlsxBuf.buffer.slice(xlsxBuf.byteOffset, xlsxBuf.byteOffset + xlsxBuf.byteLength) as ArrayBuffer);
+    const summaryWs = inspectWb.getWorksheet('Summary');
+    const libraryWs = inspectWb.getWorksheet('Library');
+    expect(summaryWs).toBeDefined();
+    expect(libraryWs).toBeDefined();
+    expect(summaryWs!.views[0]?.showGridLines).toBe(false);
+    expect(summaryWs!.properties.tabColor?.argb).toBe('FF0B1E3A');
+    expect(libraryWs!.properties.tabColor?.argb).toBe('FF0057D9');
+    expect(String(summaryWs!.getCell('A1').value)).toContain('PlayStation Library & Spend Dashboard');
+
+    // KPI card live formulas + precomputed results
+    const kpiGames = summaryWs!.getCell('A5').value as ExcelJS.CellFormulaValue;
+    const kpiSpend = summaryWs!.getCell('B5').value as ExcelJS.CellFormulaValue;
+    const kpiAvg = summaryWs!.getCell('E5').value as ExcelJS.CellFormulaValue;
+    const kpiComp = summaryWs!.getCell('F5').value as ExcelJS.CellFormulaValue;
+    expect(kpiGames.formula).toContain('COUNTA(');
+    expect(kpiGames.result).toBe(reconciledWithMeta.library.length);
+    expect(kpiSpend.formula).toContain('SUMIFS(');
+    expect(kpiAvg.formula).toContain('IFERROR(');
+    expect(kpiComp.formula).toContain('COUNTIF(');
+
+    // Quick Sheet Guide has clickable internal HYPERLINK formulas
+    let hasSheetJumpLink = false;
+    summaryWs!.eachRow((row) => {
+      const val = row.getCell(2).value;
+      if (val && typeof val === 'object' && 'formula' in val && String(val.formula).includes("HYPERLINK(\"#'Library'!A1\"")) {
+        hasSheetJumpLink = true;
+      }
+    });
+    expect(hasSheetJumpLink).toBe(true);
+
+    // Library formatting & Trophy % (col 9) / Rating (col 11) number formats
+    const hadesRowIdx = Array.from({ length: libraryWs!.rowCount - 1 }, (_, i) => i + 2).find(
+      (r) => String(libraryWs!.getCell(r, 2).value) === 'Hades',
+    );
+    expect(hadesRowIdx).toBeDefined();
+    expect(libraryWs!.getCell(hadesRowIdx!, 9).numFmt).toBe('0"%"');
+    expect(libraryWs!.getCell(hadesRowIdx!, 11).numFmt).toBe('0.0');
 
     const reimported = await importPreviousWorkbook(xlsxBuf);
     expect(reimported.baseCurrency).toBe('GBP');

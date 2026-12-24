@@ -1,4 +1,4 @@
-const CACHE_NAME = 'psnlx-pwa-v95';
+const CACHE_NAME = 'psnlx-pwa-v96';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-48.png', './icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {

@@ -260,6 +260,7 @@ function computeTotalSpendBase(): {
   missingFx: number;
   byYear: Array<{ year: string; amount: number }>;
   byAccount: Array<{ label: string; amount: number }>;
+  byCategory: Array<{ category: string; amount: number }>;
 } {
   const base = reconciled.baseCurrency;
   let total = 0;
@@ -268,6 +269,7 @@ function computeTotalSpendBase(): {
   let missingFx = 0;
   const yearMap = new Map<string, number>();
   const acctMap = new Map<string, number>();
+  const catMap = new Map<string, number>();
 
   for (const t of reconciled.transactions) {
     if (t.amount === null) continue;
@@ -292,6 +294,8 @@ function computeTotalSpendBase(): {
     if (/^\d{4}$/.test(yr)) yearMap.set(yr, (yearMap.get(yr) ?? 0) + valBase);
     const label = t.account ? `${t.region} · ${t.account}` : t.region || 'Unknown';
     acctMap.set(label, (acctMap.get(label) ?? 0) + valBase);
+    const cat = t.category || 'Other';
+    catMap.set(cat, (catMap.get(cat) ?? 0) + valBase);
   }
 
   return {
@@ -305,6 +309,9 @@ function computeTotalSpendBase(): {
     byAccount: [...acctMap.entries()]
       .sort((a, b) => b[1] - a[1])
       .map(([label, amount]) => ({ label, amount: Math.round(amount * 100) / 100 })),
+    byCategory: [...catMap.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([category, amount]) => ({ category, amount: Math.round(amount * 100) / 100 })),
   };
 }
 
@@ -719,26 +726,63 @@ function openConfirmResetDialog() {
 
 // ---- Tab Views -------------------------------------------------------------------------
 
+function statusPillClass(status: string): string {
+  if (status === 'Playing') return 'pill-playing';
+  if (status === 'Finished') return 'pill-finished';
+  if (status === 'Dropped') return 'pill-dropped';
+  return '';
+}
+
+function scorePillClass(score: number): string {
+  if (score >= 80) return 'pill-score-high';
+  if (score >= 60) return 'pill-score-mid';
+  return '';
+}
+
 function renderWelcomeHero(): string {
   const inExt = isRunningInExtension();
   return `
     <section class="hero">
-      <img src="./icons/icon-128.png" alt="PSNLX logo" width="64" height="64" style="border-radius:14px;margin-bottom:0.75rem" />
+      <div class="hero-badge">🔒 100% Local-First · Zero Passwords or Sony Tokens</div>
+      <div>
+        <img src="./icons/icon-128.png" alt="PSNLX logo" width="68" height="68" style="border-radius:16px;margin-bottom:0.7rem;box-shadow:0 8px 24px rgba(0,87,217,0.25)" />
+      </div>
       <h1>Your PlayStation Library, Organized Privately</h1>
       <p>
-        Track every game you own across regions, see what you actually spent, manage your backlog, and export clean Excel spreadsheets — <strong>100% inside your browser</strong> with zero passwords, tokens, or servers.
+        Track every game across regional PSN accounts, see your real lifetime spend with historical exchange rates, conquer your backlog, and export an executive-grade Excel workbook — completely inside your browser.
       </p>
       <div class="hero-actions">
         <button type="button" class="btn btn-primary" id="btn-load-sample">✨ Try with Sample Library</button>
-        <button type="button" class="btn" id="btn-goto-import">📂 Import CSV / Excel / PSNProfiles</button>
+        <button type="button" class="btn" id="btn-goto-import">📂 Import Files (CSV / Excel / Backup)</button>
       </div>
-      <p class="small muted" style="margin-top:1rem">
-        ${
-          inExt
-            ? 'Connected to the PSNLX Extension! Click the PSNLX icon in your browser toolbar on PlayStation.com to scan your library automatically.'
-            : 'Tip: Install the free PSNLX Extension on Chrome, Edge, Firefox Desktop, or Firefox Android to sync directly from PlayStation.com in 1 click.'
-        }
-      </p>
+
+      <div class="quickstart-grid">
+        <div class="quickstart-step">
+          <span class="step-badge">1</span>
+          <h3>Capture or Import</h3>
+          <p>${
+            inExt
+              ? 'Click the PSNLX icon in your browser toolbar on PlayStation.com to scan your Library and Transaction History.'
+              : 'Use the free PSNLX Extension (Chrome, Edge, Firefox Desktop & Android) or drag-and-drop CSV/Excel files here.'
+          }</p>
+        </div>
+        <div class="quickstart-step">
+          <span class="step-badge">2</span>
+          <h3>Explore &amp; Track</h3>
+          <p>Filter your backlog, log personal ratings &amp; notes, verify wallet balances, and review bundle or remake matches visually.</p>
+        </div>
+        <div class="quickstart-step">
+          <span class="step-badge">3</span>
+          <h3>Export Anywhere</h3>
+          <p>Download a styled Excel workbook (.xlsx), Google Sheets edition with live cover art, or portable JSON backup in 1 click.</p>
+        </div>
+      </div>
+
+      <div class="trust-pills">
+        <span class="pill">🛡️ Runs offline in IndexedDB</span>
+        <span class="pill">🌍 Multi-region ECB currency conversion</span>
+        <span class="pill">📱 Desktop &amp; Firefox Android ready</span>
+      </div>
     </section>
   `;
 }
@@ -752,25 +796,44 @@ function renderLibraryTab(): string {
   const backlogCount = reconciled.library.filter(
     (g) => !g.played && (g.status === '' || g.status === 'Backlog'),
   ).length;
+  const playingCount = reconciled.library.filter((g) => g.status === 'Playing').length;
+  const completedCount = reconciled.library.filter((g) => g.completed).length;
   const platCount = reconciled.library.filter((g) => g.platinum).length;
+  const hasActiveFilter =
+    Boolean(searchQuery.trim()) ||
+    libraryFilter !== 'all' ||
+    libraryPlatformFilter !== 'all' ||
+    libraryRegionFilter !== 'all';
 
   const filters: Array<[FilterId, string]> = [
     ['all', `All (${reconciled.library.length})`],
     ['purchased', `Purchased (${reconciled.library.filter((g) => g.access === 'Purchased').length})`],
     ['psplus', `PS Plus (${reconciled.library.filter((g) => g.access === 'PS Plus').length})`],
     ['backlog', `Backlog (${backlogCount})`],
-    ['playing', `Playing (${reconciled.library.filter((g) => g.status === 'Playing').length})`],
-    ['finished', `Finished (${reconciled.library.filter((g) => g.completed).length})`],
+    ['playing', `Playing (${playingCount})`],
+    ['finished', `Finished (${completedCount})`],
     ['platinum', `Platinum (${platCount})`],
   ];
 
   const cardsHtml = filtered
-    .map((g, idx) => {
+    .map((g) => {
       const initials = g.name.slice(0, 2).toUpperCase();
       const accessClass =
         g.access === 'Purchased' ? 'pill-purchased' : g.access === 'PS Plus' ? 'pill-plus' : '';
+      const paidStr =
+        g.pricePaidBase !== null
+          ? formatMoney(g.pricePaidBase, base)
+          : g.pricePaidOriginal !== null
+            ? formatMoney(g.pricePaidOriginal, g.priceCurrency)
+            : '—';
+      const scoreHtml =
+        g.rating !== null
+          ? `<span class="pill ${scorePillClass(g.rating * 10)}">★ ${g.rating}/10</span>`
+          : g.criticIgdb != null
+            ? `<span class="pill ${scorePillClass(g.criticIgdb)}">IGDB ${Math.round(g.criticIgdb)}</span>`
+            : '—';
       return `
-        <article class="game-card" data-game-idx="${idx}">
+        <article class="game-card" data-card-game="${esc(g.key)}">
           <div class="game-card-top">
             ${
               g.imageUrl
@@ -778,24 +841,42 @@ function renderLibraryTab(): string {
                 : `<div class="cover-thumb" aria-hidden="true">${esc(initials)}</div>`
             }
             <div class="game-meta">
-              <div class="game-name">${esc(g.name)}</div>
+              <div class="game-name" title="${esc(g.name)}">${esc(g.name)}</div>
               <div class="pill-row">
                 ${g.platforms ? `<span class="pill">${esc(g.platforms)}</span>` : ''}
                 <span class="pill ${accessClass}">${esc(g.access)}</span>
                 ${g.platinum ? `<span class="pill pill-plat">🏆 Plat</span>` : ''}
-                ${g.status ? `<span class="pill">${esc(g.status)}</span>` : ''}
+                ${g.status ? `<span class="pill ${statusPillClass(g.status)}">${esc(g.status)}</span>` : ''}
               </div>
             </div>
           </div>
           <div class="game-card-body">
-            <div><strong>Paid:</strong> ${esc(g.pricePaidBase !== null ? formatMoney(g.pricePaidBase, base) : g.pricePaidOriginal !== null ? formatMoney(g.pricePaidOriginal, g.priceCurrency) : '—')}</div>
-            <div><strong>Trophies:</strong> ${g.trophyPct !== null ? `${g.trophyPct}%` : '—'}</div>
-            <div><strong>Regions:</strong> ${esc(g.regions || '—')}</div>
-            <div><strong>Score:</strong> ${g.rating !== null ? `★ ${g.rating}/10` : g.criticIgdb != null ? `IGDB ${g.criticIgdb}` : '—'}</div>
+            <div>Paid: <strong class="tabular">${esc(paidStr)}</strong></div>
+            <div>Score: ${scoreHtml}</div>
+            <div>Regions: <strong>${esc(g.regions || '—')}</strong></div>
+            <div>Priority: <strong>${esc(g.priority || '—')}</strong></div>
+            ${
+              g.trophyPct !== null
+                ? `
+              <div class="trophy-strip">
+                <span class="small muted">Trophies</span>
+                <div class="trophy-track"><div class="trophy-fill ${g.platinum ? 'plat' : ''}" style="width:${Math.min(100, Math.max(0, Math.round(g.trophyPct)))}%"></div></div>
+                <strong class="small tabular">${Math.round(g.trophyPct)}%</strong>
+              </div>
+            `
+                : ''
+            }
           </div>
           <div class="game-card-footer">
-            <span class="small muted">${esc(g.acquired || 'Date unknown')}</span>
-            <button type="button" class="btn btn-sm" data-edit-game="${esc(g.key)}">Edit</button>
+            <span class="small muted tabular">${esc(g.acquired || 'Date unknown')}</span>
+            <div class="card-footer-actions">
+              ${
+                g.storeLink
+                  ? `<a class="btn btn-sm btn-ghost" href="${esc(g.storeLink)}" target="_blank" rel="noopener" data-stop-card="1" title="Open in PlayStation Store">Store ↗</a>`
+                  : ''
+              }
+              <button type="button" class="btn btn-sm" data-edit-game="${esc(g.key)}">Edit</button>
+            </div>
           </div>
         </article>
       `;
@@ -826,12 +907,12 @@ function renderLibraryTab(): string {
             <tr>
               <th>${esc(g.name)}</th>
               <td data-label="Platforms">${esc(g.platforms || '—')}</td>
-              <td data-label="Access">${esc(g.access)}</td>
-              <td data-label="Status">${esc(g.status || '—')}</td>
-              <td data-label="Trophy %">${g.trophyPct !== null ? `${g.trophyPct}%${g.platinum ? ' 🏆' : ''}` : '—'}</td>
-              <td data-label="Paid">${esc(g.pricePaidBase !== null ? formatMoney(g.pricePaidBase, base) : '—')}</td>
-              <td data-label="Rating">${g.rating !== null ? `${g.rating}/10` : g.criticIgdb != null ? `IGDB ${g.criticIgdb}` : '—'}</td>
-              <td data-label="Acquired">${esc(g.acquired || '—')}</td>
+              <td data-label="Access"><span class="pill ${g.access === 'Purchased' ? 'pill-purchased' : g.access === 'PS Plus' ? 'pill-plus' : ''}">${esc(g.access)}</span></td>
+              <td data-label="Status">${g.status ? `<span class="pill ${statusPillClass(g.status)}">${esc(g.status)}</span>` : '—'}</td>
+              <td data-label="Trophy %" class="tabular">${g.trophyPct !== null ? `${g.trophyPct}%${g.platinum ? ' 🏆' : ''}` : '—'}</td>
+              <td data-label="Paid" class="tabular">${esc(g.pricePaidBase !== null ? formatMoney(g.pricePaidBase, base) : '—')}</td>
+              <td data-label="Rating" class="tabular">${g.rating !== null ? `★ ${g.rating}/10` : g.criticIgdb != null ? `IGDB ${Math.round(g.criticIgdb)}` : '—'}</td>
+              <td data-label="Acquired" class="tabular">${esc(g.acquired || '—')}</td>
               <td data-label="Actions"><button type="button" class="btn btn-sm" data-edit-game="${esc(g.key)}">Edit</button></td>
             </tr>
           `,
@@ -859,30 +940,33 @@ function renderLibraryTab(): string {
 
   return `
     <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Games Owned</div>
+      <button type="button" class="kpi-card" data-kpi-action="all" title="Show all games">
+        <div class="kpi-label"><span>Games Owned</span><span aria-hidden="true">🎮</span></div>
         <div class="kpi-value">${reconciled.library.length}</div>
         <div class="kpi-sub">${reconciled.mergedEditions.filter((e) => e.type !== 'Game').length} non-game items hidden</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Total Spent (${esc(base)})</div>
+      </button>
+      <button type="button" class="kpi-card accent-emerald" data-kpi-action="spend" title="Open Spend & Wallet breakdown">
+        <div class="kpi-label"><span>Total Spent (${esc(base)})</span><span aria-hidden="true">💷</span></div>
         <div class="kpi-value">${esc(formatMoney(spend.total, base))}</div>
-        <div class="kpi-sub">${reconciled.transactions.length} transactions</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Unplayed Backlog</div>
+        <div class="kpi-sub">${reconciled.transactions.length} transactions · View details →</div>
+      </button>
+      <button type="button" class="kpi-card accent-amber" data-kpi-action="backlog" title="Filter to unplayed backlog">
+        <div class="kpi-label"><span>Unplayed Backlog</span><span aria-hidden="true">📚</span></div>
         <div class="kpi-value">${backlogCount}</div>
-        <div class="kpi-sub">${reconciled.library.filter((g) => g.status === 'Playing').length} playing now</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Platinums</div>
-        <div class="kpi-value">🏆 ${platCount}</div>
-        <div class="kpi-sub">${reconciled.library.filter((g) => g.completed).length} completed</div>
-      </div>
+        <div class="kpi-sub">${playingCount} playing now · Tap to filter</div>
+      </button>
+      <button type="button" class="kpi-card accent-gold" data-kpi-action="platinum" title="Filter to Platinum games">
+        <div class="kpi-label"><span>Platinums</span><span aria-hidden="true">🏆</span></div>
+        <div class="kpi-value">${platCount}</div>
+        <div class="kpi-sub">${completedCount} completed (${reconciled.library.length ? Math.round((completedCount / reconciled.library.length) * 100) : 0}%)</div>
+      </button>
     </div>
 
     <div class="toolbar">
-      <input id="lib-search" class="input search-box" type="search" placeholder="Search games, platforms, regions, notes…" value="${esc(searchQuery)}" aria-label="Search library" />
+      <div class="search-wrap">
+        <input id="lib-search" class="input search-box" type="search" placeholder="Search games, platforms, regions, notes…" value="${esc(searchQuery)}" aria-label="Search library" />
+        <span class="kbd-hint" aria-hidden="true">/</span>
+      </div>
       ${
         allPlatforms.length > 1
           ? `<select id="lib-platform" class="select" aria-label="Filter by platform">
@@ -912,19 +996,29 @@ function renderLibraryTab(): string {
       </button>
     </div>
 
-    <div class="chip-row" role="group" aria-label="Filter library">
-      ${filters
-        .map(
-          ([id, label]) =>
-            `<button type="button" class="chip" data-filter="${id}" aria-pressed="${libraryFilter === id ? 'true' : 'false'}">${esc(label)}</button>`,
-        )
-        .join('')}
+    <div class="filter-meta">
+      <div class="chip-row" role="group" aria-label="Filter library">
+        ${filters
+          .map(
+            ([id, label]) =>
+              `<button type="button" class="chip" data-filter="${id}" aria-pressed="${libraryFilter === id ? 'true' : 'false'}">${esc(label)}</button>`,
+          )
+          .join('')}
+      </div>
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span class="small muted tabular">Showing <strong>${filtered.length}</strong> of ${reconciled.library.length}</span>
+        ${hasActiveFilter ? `<button type="button" class="btn btn-sm btn-ghost" id="btn-reset-filters">✕ Reset</button>` : ''}
+      </div>
     </div>
 
     <div class="games-container">
       ${
         filtered.length === 0
-          ? `<div class="card"><p class="muted">No games match your current search or filter.</p></div>`
+          ? `<div class="card" style="text-align:center;padding:2rem 1rem">
+              <h3 style="margin-bottom:0.35rem">No Matching Games</h3>
+              <p class="small muted" style="margin:0 0 0.85rem">Try clearing your search or switching back to All games.</p>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-reset-filters-empty">Reset All Filters</button>
+            </div>`
           : libraryViewMode === 'grid'
             ? `<div class="game-grid">${cardsHtml}</div>`
             : tableHtml
@@ -936,10 +1030,18 @@ function renderLibraryTab(): string {
 function renderSpendTab(): string {
   if (reconciled.transactions.length === 0) {
     return `
-      <div class="card">
-        <h2>No Transactions Yet</h2>
-        <p class="muted">Scan your PlayStation Order History using the extension or import a <code>psn-transactions_*.csv</code> file to see your lifetime spending breakdown and wallet balance verification.</p>
-        <button type="button" class="btn btn-primary" id="btn-goto-import">Import Transactions</button>
+      <div class="page-head">
+        <div>
+          <h1>Spend &amp; Wallet Analytics</h1>
+          <p>See your real PlayStation spend across regions, years, categories, and wallet balances.</p>
+        </div>
+      </div>
+      <div class="card" style="text-align:center;padding:2rem 1.25rem">
+        <h2 style="margin-bottom:0.4rem">No Transactions Captured Yet</h2>
+        <p class="muted" style="max-inline-size:52ch;margin:0 auto 1rem">
+          Open PlayStation Store → <strong>Profile Icon → Transaction History</strong> and run the PSNLX extension, or import a <code>psn-transactions_*.csv</code> file.
+        </p>
+        <button type="button" class="btn btn-primary" id="btn-goto-import">📂 Go to Import &amp; Sync</button>
       </div>
     `;
   }
@@ -948,41 +1050,58 @@ function renderSpendTab(): string {
   const base = reconciled.baseCurrency;
   const maxYear = Math.max(1, ...spend.byYear.map((x) => Math.abs(x.amount)));
   const maxAcct = Math.max(1, ...spend.byAccount.map((x) => Math.abs(x.amount)));
+  const maxCat = Math.max(1, ...spend.byCategory.map((x) => Math.abs(x.amount)));
+  const hasForeignCurrency = reconciled.transactions.some((t) => {
+    const cur = (t.currency || REGION_CURRENCY[t.region] || base).toUpperCase();
+    return cur !== base;
+  });
 
   return `
+    <div class="page-head">
+      <div>
+        <h1>Spend &amp; Wallet Analytics</h1>
+        <p>All multi-region totals converted to <strong>${esc(base)}</strong> using historical European Central Bank rates.</p>
+      </div>
+      <button type="button" class="btn btn-sm" id="btn-refresh-fx">↻ Refresh ECB FX Rates</button>
+    </div>
+
     <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">All-Time Spend (${esc(base)})</div>
+      <div class="kpi-card accent-emerald">
+        <div class="kpi-label"><span>All-Time Spend (${esc(base)})</span><span aria-hidden="true">💷</span></div>
         <div class="kpi-value">${esc(formatMoney(spend.total, base))}</div>
         <div class="kpi-sub">Excludes wallet top-ups</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">PS Plus Subscriptions</div>
+      <div class="kpi-card accent-gold">
+        <div class="kpi-label"><span>PS Plus Subscriptions</span><span aria-hidden="true">➕</span></div>
         <div class="kpi-value">${esc(formatMoney(spend.subs, base))}</div>
-        <div class="kpi-sub">Included in all-time spend</div>
+        <div class="kpi-sub">${spend.total > 0 ? `${Math.round((spend.subs / spend.total) * 100)}% of total spend` : 'Included in total spend'}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Wallet Top-ups</div>
+        <div class="kpi-label"><span>Wallet Top-ups</span><span aria-hidden="true">💳</span></div>
         <div class="kpi-value">${esc(formatMoney(spend.topUps, base))}</div>
         <div class="kpi-sub">Tracked separately for ledger</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Currency Conversion</div>
+      <div class="kpi-card ${spend.missingFx === 0 ? 'accent-emerald' : 'accent-amber'}">
+        <div class="kpi-label"><span>FX Conversion</span><span aria-hidden="true">🌍</span></div>
         <div class="kpi-value">${spend.missingFx === 0 ? '✓ Ready' : `${spend.missingFx} missing`}</div>
-        <div class="kpi-sub"><button type="button" class="btn btn-sm" id="btn-refresh-fx" style="margin-top:0.25rem">↻ Fetch Historical FX</button></div>
+        <div class="kpi-sub">${spend.missingFx === 0 ? 'All dates converted cleanly' : 'Tap Refresh FX above'}</div>
       </div>
     </div>
 
-    <div class="grid-2">
+    <div class="grid-3">
       <section class="card">
-        <h2 style="margin-bottom:0.75rem">Spend by Year (${esc(base)})</h2>
+        <div class="card-head">
+          <h2>Spend by Year (${esc(base)})</h2>
+        </div>
         ${spend.byYear
           .map(
             (y) => `
           <div class="bar-row">
-            <strong>${esc(y.year)}</strong>
+            <div class="bar-meta">
+              <strong class="bar-label tabular">${esc(y.year)}</strong>
+              <span class="bar-val tabular">${esc(formatMoney(y.amount, base))}</span>
+            </div>
             <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round((Math.abs(y.amount) / maxYear) * 100))}%"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums">${esc(formatMoney(y.amount, base))}</span>
           </div>
         `,
           )
@@ -990,14 +1109,37 @@ function renderSpendTab(): string {
       </section>
 
       <section class="card">
-        <h2 style="margin-bottom:0.75rem">Spend by Account (${esc(base)})</h2>
+        <div class="card-head">
+          <h2>Spend by Category</h2>
+        </div>
+        ${spend.byCategory
+          .map(
+            (c) => `
+          <div class="bar-row">
+            <div class="bar-meta">
+              <strong class="bar-label">${esc(c.category)}</strong>
+              <span class="bar-val tabular">${esc(formatMoney(c.amount, base))}</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill emerald" style="width:${Math.min(100, Math.round((Math.abs(c.amount) / maxCat) * 100))}%"></div></div>
+          </div>
+        `,
+          )
+          .join('')}
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Spend by Account</h2>
+        </div>
         ${spend.byAccount
           .map(
             (a) => `
           <div class="bar-row">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(a.label)}"><strong>${esc(a.label)}</strong></span>
+            <div class="bar-meta">
+              <strong class="bar-label">${esc(a.label)}</strong>
+              <span class="bar-val tabular">${esc(formatMoney(a.amount, base))}</span>
+            </div>
             <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round((Math.abs(a.amount) / maxAcct) * 100))}%"></div></div>
-            <span style="text-align:right;font-variant-numeric:tabular-nums">${esc(formatMoney(a.amount, base))}</span>
           </div>
         `,
           )
@@ -1009,8 +1151,8 @@ function renderSpendTab(): string {
       reconciled.walletSummaries.length > 0
         ? `
       <section class="card" style="margin-top:1rem">
-        <h2 style="margin-bottom:0.35rem">Wallet Balance Checker</h2>
-        <p class="small muted" style="margin-top:0">Enter the wallet balance PlayStation shows for each account to verify your transaction history is complete (Difference should be 0.00).</p>
+        <h2 style="margin-bottom:0.3rem">Wallet Balance Checker</h2>
+        <p class="small muted" style="margin:0 0 0.85rem">Enter the current wallet balance PlayStation shows for each account to confirm your transaction history is complete (Difference should be 0.00).</p>
         <div class="grid-2">
           ${reconciled.walletSummaries
             .map((w) => {
@@ -1018,16 +1160,19 @@ function renderSpendTab(): string {
               const diff = rep !== undefined ? Math.round((w.calculatedBalance - rep) * 100) / 100 : null;
               return `
                 <div class="review-card">
-                  <strong>${esc(w.wallet)} (${esc(w.currency)})</strong>
-                  <div class="small">Top-ups: <strong>${esc(formatMoney(w.topUps, w.currency))}</strong> · Spent: <strong>${esc(formatMoney(w.spent, w.currency))}</strong></div>
-                  <div class="small">Calculated balance: <strong>${esc(formatMoney(w.calculatedBalance, w.currency))}</strong></div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem">
+                    <strong>${esc(w.wallet)}</strong>
+                    <span class="pill">${esc(w.currency)}</span>
+                  </div>
+                  <div class="small tabular">Top-ups: <strong>${esc(formatMoney(w.topUps, w.currency))}</strong> · Spent: <strong>${esc(formatMoney(w.spent, w.currency))}</strong></div>
+                  <div class="small tabular">Calculated balance: <strong>${esc(formatMoney(w.calculatedBalance, w.currency))}</strong></div>
                   <div class="field-group">
                     <label>Balance shown by PSN:</label>
                     <input class="input wallet-reported-input" type="number" step="0.01" data-wallet="${esc(w.wallet)}" value="${rep ?? ''}" placeholder="e.g. 12.50" />
                   </div>
                   ${
                     diff !== null
-                      ? `<div class="small" style="color:${Math.abs(diff) < 0.01 ? 'var(--success)' : 'var(--warn)'}"><strong>Difference: ${diff >= 0 ? '+' : ''}${diff.toFixed(2)} ${esc(w.currency)}</strong></div>`
+                      ? `<div class="small tabular" style="color:${Math.abs(diff) < 0.01 ? 'var(--success)' : 'var(--warn)'}"><strong>${Math.abs(diff) < 0.01 ? '✓ Matches PSN!' : `Difference: ${diff >= 0 ? '+' : ''}${diff.toFixed(2)} ${esc(w.currency)}`}</strong></div>`
                       : ''
                   }
                 </div>
@@ -1043,7 +1188,10 @@ function renderSpendTab(): string {
     <section class="card" style="margin-top:1rem">
       <div class="toolbar" style="margin-bottom:0.75rem">
         <h2 style="margin-right:auto">Transaction History (${reconciled.transactions.length})</h2>
-        <input id="tx-search" class="input" type="search" placeholder="Search title, order ID, account…" value="${esc(txSearchQuery)}" aria-label="Search transactions" style="min-width:190px;flex:1 1 190px;max-width:300px" />
+        <div class="search-wrap" style="flex:1 1 200px;max-width:300px">
+          <input id="tx-search" class="input search-box" type="search" placeholder="Search title, order ID, account…" value="${esc(txSearchQuery)}" aria-label="Search transactions" />
+          <span class="kbd-hint" aria-hidden="true">/</span>
+        </div>
         <select id="tx-cat-filter" class="select" aria-label="Filter transaction category">
           <option value="all" ${txCategoryFilter === 'all' ? 'selected' : ''}>All Categories</option>
           ${[...new Set(reconciled.transactions.map((t) => t.category || 'Other'))]
@@ -1076,6 +1224,7 @@ function renderSpendTab(): string {
                   <th>Category</th>
                   <th>Account</th>
                   <th>Amount</th>
+                  ${hasForeignCurrency ? `<th>In ${esc(base)}</th>` : ''}
                   <th>Order ID</th>
                 </tr>
               </thead>
@@ -1085,14 +1234,21 @@ function renderSpendTab(): string {
                   .map((t) => {
                     const cur = (t.currency || REGION_CURRENCY[t.region] || base).toUpperCase();
                     const amtStr = t.amount !== null ? formatMoney(t.amount, cur) : '—';
+                    let baseStr = '—';
+                    if (t.amount === 0) baseStr = formatMoney(0, base);
+                    else if (t.amount !== null) {
+                      const rate = cur === base ? 1 : lookupFxRate(workspace.fxCache, cur, base, t.date);
+                      baseStr = rate !== null ? formatMoney(t.amount * rate, base) : 'FX?';
+                    }
                     return `
                       <tr>
-                        <th style="white-space:nowrap">${esc(t.date || '—')}</th>
+                        <th class="tabular" style="white-space:nowrap">${esc(t.date || '—')}</th>
                         <td data-label="Description">${esc(t.name)}</td>
                         <td data-label="Category"><span class="pill">${esc(t.category || 'Other')}</span></td>
                         <td data-label="Account">${esc(t.account ? `${t.region} · ${t.account}` : t.region || '—')}</td>
-                        <td data-label="Amount" style="white-space:nowrap;font-variant-numeric:tabular-nums">${esc(amtStr)}</td>
-                        <td data-label="Order ID" class="small muted">${esc(t.orderId || '—')}</td>
+                        <td data-label="Amount" class="tabular" style="white-space:nowrap">${esc(amtStr)}</td>
+                        ${hasForeignCurrency ? `<td data-label="In ${esc(base)}" class="tabular" style="white-space:nowrap">${esc(baseStr)}</td>` : ''}
+                        <td data-label="Order ID" class="small muted tabular">${esc(t.orderId || '—')}</td>
                       </tr>
                     `;
                   })
@@ -1122,7 +1278,7 @@ function renderReviewTab(): string {
       <section class="card" style="margin-top:1rem">
         <details>
           <summary style="cursor:pointer;font-weight:700">Hidden Non-Game Items (${hiddenNonGames.length} demos, apps, soundtracks, add-ons)</summary>
-          <p class="small muted" style="margin:0.5rem 0">Auto-hidden from your main Games list. If a real game was misclassified, tap <strong>Move to Games</strong>.</p>
+          <p class="small muted" style="margin:0.5rem 0 0.75rem">Automatically hidden from your main Games list so your library stays tidy. If a real game was misclassified, click <strong>Move to Games</strong>.</p>
           ${hiddenNonGames
             .slice(0, 60)
             .map(
@@ -1145,25 +1301,34 @@ function renderReviewTab(): string {
 
   if (totalIssues === 0) {
     return `
-      <div class="card">
-        <h2>✓ Everything Looks Clean!</h2>
-        <p class="muted">No ambiguous transactions, duplicate remakes, or unmatched trophies need your attention right now.</p>
+      <div class="page-head">
+        <div>
+          <h1>Review &amp; Fix</h1>
+          <p>Split remakes, link bundle purchases, confirm IGDB scores, or attach unmatched trophies in 1 click.</p>
+        </div>
+      </div>
+      <div class="card" style="text-align:center;padding:2rem 1.25rem">
+        <h2 style="color:var(--success);margin-bottom:0.35rem">✓ Everything Looks Clean!</h2>
+        <p class="muted" style="margin:0">No ambiguous transactions, duplicate remakes, IGDB mismatches, or unmatched trophies need attention right now.</p>
       </div>
       ${hiddenSection}
     `;
   }
 
   return `
-    <div class="card">
-      <h2>Visual Review & Fix (${totalIssues})</h2>
-      <p class="small muted">No manual CSV files needed — click any button below to split remakes, link bundles, attach trophies, or pick IGDB ratings.</p>
+    <div class="page-head">
+      <div>
+        <h1>Review &amp; Fix (${totalIssues})</h1>
+        <p>Everything here is optional — tap any button to split remakes, link bundles, confirm IGDB ratings, or attach trophies.</p>
+      </div>
     </div>
 
     ${
       collisions.length > 0
         ? `
       <section class="card">
-        <h3 style="margin-bottom:0.65rem">Possible Same-Name Remakes / Originals (${collisions.length})</h3>
+        <h2 style="margin-bottom:0.25rem">Possible Same-Name Remakes / Originals (${collisions.length})</h2>
+        <p class="small muted" style="margin:0 0 0.75rem">Two different PlayStation Title IDs share the same name. Give one a distinct label (e.g. "(2005)" or "(PS5)") to track them separately.</p>
         ${collisions
           .map(
             (c, idx) => `
@@ -1194,7 +1359,8 @@ function renderReviewTab(): string {
       otherReviews.length > 0
         ? `
       <section class="card">
-        <h3 style="margin-bottom:0.65rem">Suggested Transaction & Bundle Matches (${otherReviews.length})</h3>
+        <h2 style="margin-bottom:0.25rem">Suggested Transaction &amp; Bundle Matches (${otherReviews.length})</h2>
+        <p class="small muted" style="margin:0 0 0.75rem">Link a bundle or multi-game purchase to its library games so PSNLX splits the price cleanly across them.</p>
         ${otherReviews
           .slice(0, 30)
           .map(
@@ -1220,7 +1386,8 @@ function renderReviewTab(): string {
       igdbReviews.length > 0
         ? `
       <section class="card">
-        <h3 style="margin-bottom:0.65rem">IGDB Rating Matches to Confirm (${igdbReviews.length})</h3>
+        <h2 style="margin-bottom:0.25rem">IGDB Rating Matches to Confirm (${igdbReviews.length})</h2>
+        <p class="small muted" style="margin:0 0 0.75rem">Pin the right IGDB entry once and PSNLX will remember your choice permanently.</p>
         ${igdbReviews
           .slice(0, 25)
           .map(
@@ -1229,6 +1396,11 @@ function renderReviewTab(): string {
             <strong>${esc(ir.libraryGame)}</strong>
             <div class="small muted">${esc(ir.result)} — ${esc(ir.why)}</div>
             <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
+              ${
+                ir.bestGuess && ir.igdbId
+                  ? `<button type="button" class="btn btn-sm btn-primary btn-pin-igdb" data-game="${esc(ir.libraryGame)}" data-igdb-id="${ir.igdbId}">✓ Confirm: ${esc(ir.bestGuess)} (${esc(ir.igdbType || 'Game')})</button>`
+                  : ''
+              }
               ${ir.otherCandidates
                 .map(
                   (cand) => `
@@ -1252,7 +1424,8 @@ function renderReviewTab(): string {
       unmatchedTrophies.length > 0
         ? `
       <section class="card">
-        <h3 style="margin-bottom:0.65rem">Unmatched Trophy Lists (${unmatchedTrophies.length})</h3>
+        <h2 style="margin-bottom:0.25rem">Unmatched Trophy Lists (${unmatchedTrophies.length})</h2>
+        <p class="small muted" style="margin:0 0 0.75rem">Some PSNProfiles titles use slightly different names than the PlayStation Store — attach them once here.</p>
         ${unmatchedTrophies
           .slice(0, 25)
           .map(
@@ -1265,7 +1438,7 @@ function renderReviewTab(): string {
                 <option value="">Pick matching library game…</option>
                 ${reconciled.library.map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join('')}
               </select>
-              <button type="button" class="btn btn-sm btn-attach-trophy" data-trophy="${esc(ut.label)}">Attach</button>
+              <button type="button" class="btn btn-sm btn-primary btn-attach-trophy" data-trophy="${esc(ut.label)}">Attach</button>
             </div>
           </div>
         `,
@@ -1300,25 +1473,31 @@ function renderImportTab(): string {
   );
 
   return `
-    <div class="card">
-      <h2>Import or Sync Your PlayStation Data</h2>
-      <p class="small muted">Everything is processed privately inside your browser. Nothing is uploaded to any server.</p>
-
-      <div class="dropzone" id="file-dropzone" tabindex="0" role="button" aria-label="Drop or select files to import">
-        <p style="font-size:1.15rem;font-weight:700;margin:0 0 0.35rem">📂 Drop files here or tap to browse</p>
-        <p class="small muted" style="margin:0">
-          Accepts <code>psn-library_*.csv</code>, <code>psn-transactions_*.csv</code>, previous <code>.xlsx</code> workbooks, saved <code>PSNProfiles.html</code> pages, or <code>.psnlx.json</code> backups.
-        </p>
-        <input type="file" id="file-input" multiple accept=".csv,.xlsx,.xlsm,.html,.htm,.json" hidden />
+    <div class="page-head">
+      <div>
+        <h1>Import &amp; Sync</h1>
+        <p>Everything is processed privately inside your browser — nothing is ever uploaded to a server.</p>
       </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+        ${inExt ? `<button type="button" class="btn btn-sm" id="btn-sync-ext">↻ Sync Extension</button>` : ''}
+        <button type="button" class="btn btn-primary btn-sm" id="btn-load-sample">✨ Sample Library</button>
+      </div>
+    </div>
 
-      <div style="display:flex;gap:0.65rem;flex-wrap:wrap;margin-top:1rem">
-        <button type="button" class="btn btn-primary" id="btn-load-sample">✨ Load Sample Library</button>
-        ${
-          inExt
-            ? `<button type="button" class="btn" id="btn-sync-ext">↻ Re-sync from Extension Storage</button>`
-            : ''
-        }
+    <div class="card">
+      <div class="dropzone" id="file-dropzone" tabindex="0" role="button" aria-label="Drop or select files to import">
+        <p style="font-size:1.15rem;font-weight:750;margin:0 0 0.35rem">📂 Drop PlayStation files here or tap to browse</p>
+        <p class="small muted" style="margin:0">
+          Drop multiple files at once — PSNLX automatically detects each file type and merges cleanly.
+        </p>
+        <div class="format-pills">
+          <span class="pill">Library CSV</span>
+          <span class="pill">Transactions CSV</span>
+          <span class="pill">Previous Excel (.xlsx)</span>
+          <span class="pill">PSNProfiles HTML</span>
+          <span class="pill">Backup (.psnlx.json)</span>
+        </div>
+        <input type="file" id="file-input" multiple accept=".csv,.xlsx,.xlsm,.html,.htm,.json" hidden />
       </div>
     </div>
 
@@ -1326,9 +1505,9 @@ function renderImportTab(): string {
       accountsList.length > 0
         ? `
       <section class="card" style="margin-top:1rem">
-        <h3>Accounts &amp; Regions (${accountsList.length})</h3>
-        <p class="small muted" style="margin-top:0.25rem">
-          If a secondary account was scanned under your browser's local region (e.g. UK instead of US/TR), reassign its region here in 1 click — PSNLX will also remember it for future scans.
+        <h2 style="margin-bottom:0.25rem">Accounts &amp; Regions (${accountsList.length})</h2>
+        <p class="small muted" style="margin:0 0 0.75rem">
+          If a secondary account was scanned under your browser's local region (e.g. UK instead of US/TR), reassign it here in 1 click — PSNLX will remember it for future scans.
         </p>
         <div style="display:flex;flex-direction:column;gap:0.55rem">
           ${accountsList
@@ -1337,10 +1516,11 @@ function renderImportTab(): string {
                 ? COMMON_REGIONS
                 : [a.region, ...COMMON_REGIONS];
               return `
-                <div class="review-card" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.6rem">
+                <div class="review-card" style="flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.6rem">
                   <div>
-                    <strong>${esc(a.region)}${a.account ? ` · ${esc(a.account)}` : ' · (Unnamed account)'}</strong>
-                    <div class="small muted">${a.games} library items · ${a.txs} transactions</div>
+                    <span class="pill" style="margin-right:0.4rem">${esc(a.region)}</span>
+                    <strong>${esc(a.account || '(Unnamed account)')}</strong>
+                    <div class="small muted tabular" style="margin-top:0.2rem">${a.games} library items · ${a.txs} transactions</div>
                   </div>
                   <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap">
                     <select class="select acct-region-select" data-acct-idx="${idx}" aria-label="New region for ${esc(a.account || a.region)}">
@@ -1362,26 +1542,26 @@ function renderImportTab(): string {
 
     <div class="grid-2" style="margin-top:1rem">
       <section class="card">
-        <h3>1-Click Browser Capture (Desktop & Mobile)</h3>
-        <ol class="small" style="padding-left:1.25rem;margin-bottom:0">
+        <h2 style="margin-bottom:0.45rem">1-Click Browser Capture</h2>
+        <ol class="small" style="padding-left:1.25rem;margin:0;display:flex;flex-direction:column;gap:0.35rem">
           <li>Install the <strong>PSNLX Extension</strong> on Chrome, Edge, Firefox Desktop, or <strong>Firefox for Android</strong>.</li>
-          <li>Sign in to PlayStation.com in your normal browser (PSNLX never sees your password or tokens).</li>
-          <li>Tap the PSNLX icon and follow the 2-step guided scan — your dashboard updates automatically!</li>
+          <li>Sign in to PlayStation.com in your normal browser (PSNLX never sees passwords or tokens).</li>
+          <li>Tap the PSNLX icon and follow the 2-step wizard (<strong>Library</strong> + <strong>Profile → Transaction History</strong>) — your dashboard updates automatically!</li>
         </ol>
       </section>
 
       <section class="card">
-        <h3>Recent Scans (${workspace.scans.length})</h3>
+        <h2 style="margin-bottom:0.45rem">Recent Scans (${workspace.scans.length})</h2>
         ${
           workspace.scans.length === 0
-            ? `<p class="small muted">No scans recorded yet.</p>`
-            : `<ul class="small" style="padding-left:1.1rem;margin:0">
+            ? `<p class="small muted" style="margin:0">No scans recorded yet.</p>`
+            : `<ul class="small" style="padding-left:1.1rem;margin:0;display:flex;flex-direction:column;gap:0.3rem">
                 ${workspace.scans
                   .slice(-8)
                   .reverse()
                   .map(
                     (s) =>
-                      `<li><strong>${esc(s.region)}${s.account ? ` · ${esc(s.account)}` : ''}</strong> — ${s.rowsCaptured} rows (${esc(s.scanDate)}, ${s.complete === 'Yes' ? 'Complete' : 'Partial'})</li>`,
+                      `<li><strong>${esc(s.region)}${s.account ? ` · ${esc(s.account)}` : ''}</strong> — <span class="tabular">${s.rowsCaptured}</span> rows (${esc(s.scanDate)}, <span class="pill ${s.complete === 'Yes' ? 'pill-finished' : 'pill-score-mid'}">${s.complete === 'Yes' ? 'Complete' : 'Partial'}</span>)</li>`,
                   )
                   .join('')}
               </ul>`
@@ -1393,75 +1573,133 @@ function renderImportTab(): string {
 
 function renderExportTab(): string {
   const base = reconciled.baseCurrency;
+  const effectiveProxy = resolveIgdbProxyUrl(workspace.igdbProxyUrl);
+  const proxyBadge = workspace.igdbProxyUrl.trim()
+    ? `<span class="pill pill-finished">Custom Proxy Set</span>`
+    : DEFAULT_IGDB_PROXY_URL
+      ? `<span class="pill pill-finished">Built-in Proxy Active</span>`
+      : `<span class="pill">Not Configured</span>`;
+
   return `
+    <div class="page-head">
+      <div>
+        <h1>Export &amp; Settings</h1>
+        <p>Download a styled Excel or Google Sheets workbook, save a portable backup, or customize currency &amp; IGDB ratings.</p>
+      </div>
+    </div>
+
     <div class="grid-2">
       <section class="card">
-        <h2>Export Your Collection</h2>
-        <p class="small muted">Download a polished spreadsheet or portable backup to move between desktop and mobile.</p>
-        <div style="display:flex;flex-direction:column;gap:0.65rem;margin-top:0.85rem">
-          <button type="button" class="btn btn-primary" id="btn-exp-excel" ${reconciled.library.length === 0 ? 'disabled' : ''}>
-            ⬇ Download Excel Workbook (.xlsx) — Works Everywhere
-          </button>
-          <p class="small muted" style="margin:-0.35rem 0 0.25rem">Includes real historical ECB exchange rates so totals work offline in Microsoft Excel, Apple Numbers, LibreOffice, and Google Sheets.</p>
+        <h2 style="margin-bottom:0.75rem">Export Your Collection</h2>
+        <div style="display:flex;flex-direction:column;gap:0.75rem">
+          <div class="export-option recommended">
+            <div class="export-option-head">
+              <strong>📊 Excel Workbook (.xlsx)</strong>
+              <span class="pill pill-playing">Recommended</span>
+            </div>
+            <p class="small muted" style="margin:0">
+              Executive Summary dashboard, color-coded tabs, live formulas, and offline historical ECB FX rates. Opens cleanly in Microsoft Excel, Apple Numbers, LibreOffice &amp; Google Sheets.
+            </p>
+            <div>
+              <button type="button" class="btn btn-primary" id="btn-exp-excel" ${reconciled.library.length === 0 ? 'disabled' : ''}>
+                ⬇ Download Excel Workbook (.xlsx)
+              </button>
+            </div>
+          </div>
 
-          <button type="button" class="btn" id="btn-exp-gsheets" ${reconciled.library.length === 0 ? 'disabled' : ''}>
-            ⬇ Download for Google Sheets (.xlsx with Live Formulas)
-          </button>
-          <p class="small muted" style="margin:-0.35rem 0 0.25rem">Includes <code>GOOGLEFINANCE</code> currency lookups and <code>=IMAGE()</code> box art formulas.</p>
+          <div class="export-option">
+            <div class="export-option-head">
+              <strong>📗 Google Sheets Edition (.xlsx)</strong>
+              <span class="pill pill-finished">Live Formulas</span>
+            </div>
+            <p class="small muted" style="margin:0">
+              Adds live <code>GOOGLEFINANCE</code> exchange lookups and <code>=IMAGE()</code> box artwork thumbnails when uploaded to Google Drive.
+            </p>
+            <div>
+              <button type="button" class="btn" id="btn-exp-gsheets" ${reconciled.library.length === 0 ? 'disabled' : ''}>
+                ⬇ Download for Google Sheets
+              </button>
+            </div>
+          </div>
 
-          <button type="button" class="btn" id="btn-exp-backup" ${reconciled.library.length === 0 && reconciled.transactions.length === 0 ? 'disabled' : ''}>
-            💾 Save Portable Backup (.psnlx.json)
-          </button>
-          <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
-            <button type="button" class="btn btn-sm" id="btn-exp-csv-lib" ${reconciled.library.length === 0 ? 'disabled' : ''}>CSV: Library</button>
-            <button type="button" class="btn btn-sm" id="btn-exp-csv-tx" ${reconciled.transactions.length === 0 ? 'disabled' : ''}>CSV: Transactions</button>
+          <div class="export-option">
+            <div class="export-option-head">
+              <strong>💾 Portable Backup &amp; Raw CSV</strong>
+              <span class="pill">Move Devices</span>
+            </div>
+            <p class="small muted" style="margin:0">
+              Save a complete <code>.psnlx.json</code> backup (including notes, ratings &amp; overrides) to move between desktop and mobile, or export raw CSV tables.
+            </p>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+              <button type="button" class="btn btn-sm" id="btn-exp-backup" ${reconciled.library.length === 0 && reconciled.transactions.length === 0 ? 'disabled' : ''}>
+                💾 Save .psnlx.json
+              </button>
+              <button type="button" class="btn btn-sm" id="btn-exp-csv-lib" ${reconciled.library.length === 0 ? 'disabled' : ''}>CSV: Library</button>
+              <button type="button" class="btn btn-sm" id="btn-exp-csv-tx" ${reconciled.transactions.length === 0 ? 'disabled' : ''}>CSV: Transactions</button>
+            </div>
           </div>
         </div>
       </section>
 
       <section class="card">
-        <h2>Settings & Enrichment</h2>
-        <div class="field-group" style="margin-top:0.75rem">
-          <label for="s-theme">Appearance</label>
-          <select id="s-theme" class="select">
-            <option value="system" ${themePref === 'system' ? 'selected' : ''}>Match System Theme</option>
-            <option value="light" ${themePref === 'light' ? 'selected' : ''}>Light Mode</option>
-            <option value="dark" ${themePref === 'dark' ? 'selected' : ''}>Dark Mode</option>
-          </select>
-        </div>
-
-        <div class="field-group" style="margin-top:0.85rem">
-          <label for="s-base-currency">Base Currency for All Totals</label>
-          <div style="display:flex;gap:0.5rem">
-            <select id="s-base-currency" class="select" style="flex:1">
-              ${COMMON_CURRENCIES.map((c) => `<option value="${c}" ${base === c ? 'selected' : ''}>${c} (${CURRENCY_SYMBOL[c] ?? c})</option>`).join('')}
+        <h2 style="margin-bottom:0.75rem">Settings &amp; Enrichment</h2>
+        <div class="grid-2" style="gap:0.75rem">
+          <div class="field-group">
+            <label for="s-theme">Appearance</label>
+            <select id="s-theme" class="select">
+              <option value="system" ${themePref === 'system' ? 'selected' : ''}>Match System Theme</option>
+              <option value="light" ${themePref === 'light' ? 'selected' : ''}>Light Mode</option>
+              <option value="dark" ${themePref === 'dark' ? 'selected' : ''}>Dark Mode</option>
             </select>
-            <button type="button" class="btn" id="btn-refresh-fx-settings">↻ Fetch FX</button>
+          </div>
+
+          <div class="field-group">
+            <label for="s-base-currency">Base Currency</label>
+            <div style="display:flex;gap:0.45rem">
+              <select id="s-base-currency" class="select" style="flex:1">
+                ${COMMON_CURRENCIES.map((c) => `<option value="${c}" ${base === c ? 'selected' : ''}>${c} (${CURRENCY_SYMBOL[c] ?? c})</option>`).join('')}
+              </select>
+              <button type="button" class="btn btn-sm" id="btn-refresh-fx-settings" title="Fetch historical ECB exchange rates">↻ FX</button>
+            </div>
           </div>
         </div>
 
-        <div class="field-group" style="margin-top:1rem">
-          <label for="s-igdb-proxy">IGDB Ratings Proxy URL (Zero-Config Ratings)</label>
+        <div class="field-group" style="margin-top:1.1rem">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap">
+            <label for="s-igdb-proxy">IGDB Critic &amp; User Ratings Proxy</label>
+            ${proxyBadge}
+          </div>
           <input id="s-igdb-proxy" class="input" type="url" value="${esc(workspace.igdbProxyUrl)}" placeholder="${esc(DEFAULT_IGDB_PROXY_URL || 'https://psnlx-igdb-proxy.your-subdomain.workers.dev')}" />
           <span class="small muted">${
             DEFAULT_IGDB_PROXY_URL
-              ? 'Built-in zero-config IGDB proxy is active by default. Leave blank to use the built-in proxy, or enter your own Cloudflare Worker URL to override.'
-              : 'Deploy the included <code>packages/igdb-proxy</code> Cloudflare Worker (free tier) once so users get instant IGDB critic & user scores without Twitch developer keys.'
+              ? 'Built-in zero-config IGDB proxy is active by default. Leave blank to use it, or enter your own Cloudflare Worker URL to override.'
+              : 'Optional: paste your deployed <code>packages/igdb-proxy</code> Cloudflare Worker URL for instant critic &amp; user scores.'
           }</span>
-          <div style="margin-top:0.4rem;display:flex;gap:0.5rem;flex-wrap:wrap">
+          <div style="margin-top:0.45rem;display:flex;gap:0.5rem;flex-wrap:wrap">
             <button type="button" class="btn btn-primary btn-sm" id="btn-sync-igdb" ${reconciled.library.length === 0 ? 'disabled' : ''}>★ Enrich with IGDB Ratings</button>
-            <button type="button" class="btn btn-sm" id="btn-test-igdb">🩺 Test Proxy</button>
+            <button type="button" class="btn btn-sm" id="btn-test-igdb" ${!effectiveProxy ? 'title="Enter a proxy URL above first"' : ''}>🩺 Test Proxy</button>
           </div>
         </div>
 
-        <hr style="border:0;border-top:1px solid var(--border);margin:1.25rem 0" />
-        <button type="button" class="btn btn-danger btn-sm" id="btn-clear-all">🗑 Clear All Local Data</button>
+        <div class="danger-zone">
+          <div>
+            <strong style="color:var(--danger)">Danger Zone</strong>
+            <div class="small muted">Permanently delete locally stored PSNLX games, transactions &amp; notes from this browser.</div>
+          </div>
+          <button type="button" class="btn btn-danger btn-sm" id="btn-clear-all">🗑 Clear Local Data</button>
+        </div>
       </section>
     </div>
   `;
 }
 
 // ---- Render & Wire Events --------------------------------------------------------------
+
+function themeIcon(pref: ThemePref): string {
+  if (pref === 'light') return '☀';
+  if (pref === 'dark') return '🌙';
+  return '◐';
+}
 
 function render() {
   const root = document.getElementById('app');
@@ -1472,10 +1710,10 @@ function render() {
     reconciled.igdbReview.length +
     reconciled.unmatchedTrophies.length;
 
-  const navItems: Array<{ id: TabId; icon: string; label: string; badge?: number }> = [
+  const navItems: Array<{ id: TabId; icon: string; label: string; badge?: number; warn?: boolean }> = [
     { id: 'library', icon: '🎮', label: 'Library', badge: reconciled.library.length || undefined },
     { id: 'spend', icon: '💷', label: 'Spend' },
-    { id: 'review', icon: '✓', label: 'Review', badge: reviewCount || undefined },
+    { id: 'review', icon: '✓', label: 'Review', badge: reviewCount || undefined, warn: reviewCount > 0 },
     { id: 'import', icon: '📂', label: 'Import' },
     { id: 'export', icon: '⬇', label: 'Export' },
   ];
@@ -1487,7 +1725,8 @@ function render() {
       <button type="button" class="nav-btn" data-tab="${n.id}" aria-current="${activeTab === n.id ? 'page' : 'false'}">
         <span aria-hidden="true">${n.icon}</span>
         <span>${n.label}</span>
-        ${!compact && n.badge ? `<span class="nav-badge">${n.badge}</span>` : ''}
+        ${!compact && n.badge ? `<span class="nav-badge ${n.warn ? 'warn' : ''}">${n.badge}</span>` : ''}
+        ${compact && n.warn ? `<span class="nav-dot" aria-hidden="true"></span>` : ''}
       </button>
     `,
       )
@@ -1516,7 +1755,7 @@ function render() {
     <div class="app-shell">
       <header class="top-header">
         <div class="header-inner">
-          <div class="brand">
+          <div class="brand" id="hdr-brand" role="button" tabindex="0" aria-label="Go to Library">
             <img src="./icons/icon-48.png" alt="PSNLX icon" width="34" height="34" />
             <div>
               <div class="brand-title">PSNLX</div>
@@ -1527,6 +1766,7 @@ function render() {
             ${navButtons(false)}
           </nav>
           <div class="header-actions">
+            <button type="button" class="btn btn-icon btn-ghost" id="hdr-theme-toggle" title="Theme: ${esc(themePref)} (click to cycle)" aria-label="Switch color theme">${themeIcon(themePref)}</button>
             ${
               reconciled.library.length > 0
                 ? `<button type="button" class="btn btn-primary btn-sm" id="hdr-quick-export">⬇ Excel</button>`
@@ -1539,7 +1779,7 @@ function render() {
       <main class="main-content">
         ${
           busyMessage
-            ? `<div id="busy-banner" class="card" style="margin-bottom:1rem;border-color:var(--brand);display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap"><span id="busy-banner-text">⏳ ${esc(busyMessage)}</span>${
+            ? `<div id="busy-banner" class="card busy-banner"><span id="busy-banner-text">⏳ ${esc(busyMessage)}</span>${
                 igdbAbortController
                   ? `<button type="button" class="btn btn-danger btn-sm" id="btn-cancel-busy">⏹ Cancel</button>`
                   : ''
@@ -1559,6 +1799,27 @@ function render() {
 }
 
 function wireEvents() {
+  const goLibrary = () => {
+    activeTab = 'library';
+    window.scrollTo({ top: 0 });
+    render();
+  };
+  document.getElementById('hdr-brand')?.addEventListener('click', goLibrary);
+  document.getElementById('hdr-brand')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      goLibrary();
+    }
+  });
+
+  document.getElementById('hdr-theme-toggle')?.addEventListener('click', () => {
+    const order: ThemePref[] = ['system', 'light', 'dark'];
+    const next = order[(order.indexOf(themePref) + 1) % order.length]!;
+    applyTheme(next);
+    render();
+    showToast(`Theme: ${next === 'system' ? 'Match System' : next === 'light' ? 'Light Mode' : 'Dark Mode'}`);
+  });
+
   document.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeTab = btn.dataset.tab as TabId;
@@ -1583,6 +1844,20 @@ function wireEvents() {
     render();
   });
 
+  // Interactive KPI card shortcuts
+  document.querySelectorAll<HTMLButtonElement>('[data-kpi-action]').forEach((card) => {
+    card.addEventListener('click', () => {
+      const act = card.dataset.kpiAction;
+      if (act === 'spend') {
+        activeTab = 'spend';
+        window.scrollTo({ top: 0 });
+      } else if (act === 'all' || act === 'backlog' || act === 'platinum') {
+        libraryFilter = act;
+      }
+      render();
+    });
+  });
+
   // Library controls
   const searchEl = document.getElementById('lib-search') as HTMLInputElement | null;
   searchEl?.addEventListener('input', () => {
@@ -1595,6 +1870,16 @@ function wireEvents() {
       next.setSelectionRange(caret, caret);
     }
   });
+
+  const resetFilters = () => {
+    searchQuery = '';
+    libraryFilter = 'all';
+    libraryPlatformFilter = 'all';
+    libraryRegionFilter = 'all';
+    render();
+  };
+  document.getElementById('btn-reset-filters')?.addEventListener('click', resetFilters);
+  document.getElementById('btn-reset-filters-empty')?.addEventListener('click', resetFilters);
 
   const platEl = document.getElementById('lib-platform') as HTMLSelectElement | null;
   platEl?.addEventListener('change', () => {
@@ -1625,6 +1910,15 @@ function wireEvents() {
     chip.addEventListener('click', () => {
       libraryFilter = chip.dataset.filter as FilterId;
       render();
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>('[data-card-game]').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-stop-card], button, a')) return;
+      const g = reconciled.library.find((x) => x.key === card.dataset.cardGame);
+      if (g) openGameModal(g);
     });
   });
 
@@ -1852,7 +2146,8 @@ function wireEvents() {
   const themeSel = document.getElementById('s-theme') as HTMLSelectElement | null;
   themeSel?.addEventListener('change', () => {
     applyTheme(themeSel.value as ThemePref);
-    showToast(`Theme set to ${themeSel.options[themeSel.selectedIndex]?.text ?? themePref}.`);
+    render();
+    showToast(`Theme set to ${themePref === 'system' ? 'Match System Theme' : themePref === 'light' ? 'Light Mode' : 'Dark Mode'}.`);
   });
 
   const baseSel = document.getElementById('s-base-currency') as HTMLSelectElement | null;
@@ -1866,6 +2161,7 @@ function wireEvents() {
   proxyInp?.addEventListener('change', async () => {
     workspace.igdbProxyUrl = proxyInp.value.trim();
     await saveWorkspace(workspace);
+    render();
     showToast('Saved IGDB Proxy URL.');
   });
 
@@ -1884,6 +2180,21 @@ async function boot() {
   if ('serviceWorker' in navigator && !isRunningInExtension() && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
+
+  // Global "/" shortcut focuses the active tab's search box
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = (e.target as HTMLElement | null)?.tagName ?? '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (document.querySelector('dialog[open]')) return;
+    const search = (document.getElementById('lib-search') ??
+      document.getElementById('tx-search')) as HTMLInputElement | null;
+    if (search) {
+      e.preventDefault();
+      search.focus();
+      search.select();
+    }
+  });
 
   const { workspace: loaded, syncedNew } = await loadWorkspace();
   workspace = loaded;

@@ -1,14 +1,18 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f4f6fa, #081223);
-  --surface: light-dark(#ffffff, #0f203d);
-  --surface-alt: light-dark(#e9eff8, #162c52);
-  --border: light-dark(#d4dfee, #264373);
-  --text: light-dark(#0e1c31, #eff5ff);
-  --muted: light-dark(#4e617d, #98b2d6);
+  --bg: light-dark(#f3f6fb, #060f1e);
+  --surface: light-dark(#ffffff, #0d1c34);
+  --surface-alt: light-dark(#edf2f9, #132746);
+  --border: light-dark(#d6e0ee, #1f375e);
+  --text: light-dark(#0c182c, #eef4ff);
+  --muted: light-dark(#51637e, #93accf);
   --brand: light-dark(#0057d9, #4da3ff);
+  --brand-soft: light-dark(rgba(0, 87, 217, 0.1), rgba(77, 163, 255, 0.16));
   --brand-contrast: light-dark(#ffffff, #061428);
-  --danger: light-dark(#b91c1c, #f87171);
+  --success: light-dark(#117a43, #4ade80);
+  --success-soft: light-dark(rgba(17, 122, 67, 0.12), rgba(74, 222, 128, 0.16));
+  --danger: light-dark(#be123c, #fb7185);
+  --danger-soft: light-dark(rgba(190, 18, 60, 0.08), rgba(251, 113, 133, 0.14));
   --target: 36px;
 }
 
@@ -24,11 +28,12 @@
 
 body {
   margin: 0;
-  min-width: 310px;
+  min-width: 316px;
   max-width: 100%;
   background: var(--bg);
   color: var(--text);
-  font: 13.5px/1.42 system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font: 13.5px/1.44 system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
 .panel {
@@ -45,13 +50,16 @@ body {
 }
 
 .head img {
-  border-radius: 8px;
+  border-radius: 9px;
+  box-shadow: 0 2px 8px rgba(0, 87, 217, 0.22);
 }
 
 .head h1 {
   margin: 0;
   font-size: 16px;
-  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
 }
 
 .head p {
@@ -59,16 +67,41 @@ body {
   font-size: 11.5px;
 }
 
+.context-bar {
+  background: var(--brand-soft);
+  border: 1px solid var(--brand);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .step-card,
 .status-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 13px;
   padding: 11px 12px;
+  box-shadow: 0 2px 8px rgba(8, 22, 48, 0.06);
+}
+
+.step-card.active-page {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand);
 }
 
 .step-card.highlight {
   border-color: var(--brand);
+  background: linear-gradient(180deg, var(--surface) 0%, var(--brand-soft) 100%);
+}
+
+.step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
 }
 
 .step-num {
@@ -77,12 +110,36 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--brand);
-  margin-bottom: 2px;
+}
+
+.step-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
+.step-pill.done {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.step-pill.ready {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+.status-label {
+  font-weight: 700;
+  font-size: 13px;
 }
 
 h2 {
   margin: 0 0 4px;
   font-size: 14px;
+  font-weight: 750;
 }
 
 p {
@@ -111,7 +168,7 @@ p {
   flex: 1 1 auto;
   min-height: var(--target);
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: 9px;
   border: 1px solid var(--border);
   background: var(--surface-alt);
   color: var(--text);
@@ -119,10 +176,12 @@ p {
   font-weight: 600;
   font-size: 12.5px;
   cursor: pointer;
+  transition: filter 0.14s ease, border-color 0.14s ease;
 }
 
 .btn:hover {
   filter: brightness(1.06);
+  border-color: var(--brand);
 }
 
 .btn-primary {
@@ -132,6 +191,7 @@ p {
 }
 
 .btn-danger {
+  background: var(--danger-soft);
   color: var(--danger);
   border-color: var(--danger);
 }
@@ -156,21 +216,21 @@ p {
 .progress-fill {
   height: 100%;
   width: 0%;
-  background: var(--brand);
+  background: linear-gradient(90deg, var(--brand), #38bdf8);
   transition: width 0.25s ease;
 }
 
 .extras {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 8px 10px;
+  border-radius: 11px;
+  padding: 9px 11px;
   font-size: 12px;
 }
 
 .extras summary {
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .extras-body {
